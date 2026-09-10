@@ -631,6 +631,14 @@ public partial class App : Application
         if (toClassify.Count == 0) { Console.WriteLine("Nothing to classify - every photo already has an avatar-type result."); return; }
         Console.WriteLine($"Classifying {toClassify.Count} photos...");
 
+        // Same face-first rule as MainViewModel.ClassifyAvatarsAsync - crop to each detected
+        // head (see Services.AvatarHeadCrop) and only fall back to the body detector / whole
+        // photo where a photo has no detected face, so this diagnostic and the "Classify
+        // Avatars" button agree on what the classifier is actually shown.
+        var faces = new Data.FaceRepository(dbPath);
+        var facesByPhoto = faces.GetDetectedFacesByPhoto(toClassify.Select(p => p.Id).ToList());
+        Console.WriteLine($"{facesByPhoto.Count} of them have at least one detected face to crop to.");
+
         int processed = 0, matched = 0, multiAvatarPhotos = 0, regionsCreated = 0, failed = 0;
         // Task.Run(...).GetAwaiter().GetResult() pattern, same as every other async diagnostic
         // in this file - OnStartup runs on the WPF Dispatcher's SynchronizationContext, so
@@ -642,10 +650,17 @@ public partial class App : Application
                 try
                 {
                     string localPath = await resolver.ResolveLocalPathAsync(photo);
-                    var bodies = bodyDetector?.DetectBodies(localPath) ?? [];
-                    if (bodies.Count < 2)
+                    var photoFaces = facesByPhoto.GetValueOrDefault(photo.Id, []);
+                    var bodies = photoFaces.Count > 0
+                        ? photoFaces.Select(Services.AvatarHeadCrop.For).ToList()
+                        : bodyDetector?.DetectBodies(localPath) ?? [];
+
+                    if (bodies.Count is 0 or 1)
                     {
-                        var (label, catalogId, confidence) = classifier.Classify(localPath);
+                        var box = bodies.Count == 1 ? bodies[0] : (Services.BodyBox?)null;
+                        var (label, catalogId, confidence) = box is { } b
+                            ? classifier.Classify(localPath, (b.X, b.Y, b.Width, b.Height))
+                            : classifier.Classify(localPath);
                         long? resolvedCatalogId = label is not null && catalogId is not null
                             ? avatarCatalog.GetOrCreateByTrainedCatalogId(catalogId, label)
                             : null;

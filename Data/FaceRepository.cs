@@ -145,6 +145,22 @@ public class FaceRepository(string dbPath)
             .Where(f => f.PhotoId == photoId && !f.Deleted).OrderBy(f => f.Id).ToList();
     }
 
+    /// <summary>Bulk form of GetDetectedFaces for a batch run - one query for the whole
+    /// candidate set instead of a round trip per photo. Classify Avatars crops to each detected
+    /// face (see MainViewModel.ClassifyAvatarsAsync), and doing that lookup per-photo inside its
+    /// bounded-concurrency loop is exactly the pattern that collides with SQLite's busy timeout
+    /// on a few thousand photos. Photos with no detected face simply have no entry.</summary>
+    public Dictionary<long, List<DetectedFace>> GetDetectedFacesByPhoto(IReadOnlyCollection<long> photoIds)
+    {
+        using var context = NewContext();
+        return context.DetectedFaces.AsNoTracking()
+            .Where(f => !f.Deleted && photoIds.Contains(f.PhotoId))
+            .OrderBy(f => f.Id)
+            .ToList()
+            .GroupBy(f => f.PhotoId)
+            .ToDictionary(g => g.Key, g => g.ToList());
+    }
+
     public Dictionary<long, FaceLabel> GetFaceLabelsByPhoto(long photoId)
     {
         using var context = NewContext();

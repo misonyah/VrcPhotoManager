@@ -1775,12 +1775,18 @@ public class MainViewModel : INotifyPropertyChanged
     /// worth retrying once a bigger model is downloaded, not permanently skipped like
     /// ClassifyPhotosAsync's "already has a value" photos.
     ///
-    /// When _avatarBodyDetector is configured (optional - see its loading in InitializeAsync),
-    /// each photo first goes through automatic body detection: 0-1 bodies falls through to the
-    /// original whole-photo classification below unchanged, but 2+ bodies means a real group
-    /// shot - each detected body gets classified on its own crop and written as its own
-    /// AvatarRegion (auto-detected, unconfirmed - see AvatarRegionRepository.
-    /// AddAutoDetectedRegion), same "review in Tag Faces" flow as a face suggestion. That photo's
+    /// What the classifier is actually shown is a crop, not the frame. Already-detected faces
+    /// decide it: each becomes a head crop (Services.AvatarHeadCrop, which carries the
+    /// measurement behind that choice - whole-frame classification scored 0/305 against a known
+    /// ground truth where head crops scored 29). Only a photo with no detected face falls back
+    /// to _avatarBodyDetector (optional - see its loading in InitializeAsync), and only a photo
+    /// with neither is classified whole.
+    ///
+    /// Either way the count of located subjects decides where the result lands: 0-1 means one
+    /// label on Photo.AvatarType, while 2+ means a real group shot - each subject gets
+    /// classified on its own crop and written as its own AvatarRegion (auto-detected,
+    /// unconfirmed - see AvatarRegionRepository.AddAutoDetectedRegion), same "review in Tag
+    /// Faces" flow as a face suggestion. That photo's
     /// Photo.AvatarType is deliberately left alone (never set) in this case - a single whole-
     /// photo label would misrepresent a photo that's now known to have several different
     /// avatars, and GetPhotoIdsWithRegions is what actually prevents it from looking "still
@@ -1797,6 +1803,9 @@ public class MainViewModel : INotifyPropertyChanged
             && !regionIds.Contains(p.Model.Id) && IsEligibleForBatchOperation(p.Model, librariesById)).ToList();
         if (toClassify.Count == 0) { StatusMessage = "Nothing to classify - every photo already has an avatar-type result."; return; }
 
+        // Loaded once for the whole batch rather than per photo - see GetDetectedFacesByPhoto.
+        var facesByPhoto = _faces.GetDetectedFacesByPhoto(toClassify.Select(p => p.Model.Id).ToList());
+
         int done = 0, failed = 0, multiAvatarPhotos = 0, regionsCreated = 0;
         // See ClassifyPhotosAsync for why bounded concurrency here is safe: AvatarTypeService/
         // AvatarBodyDetectionService each serialize their own session.Run() calls internally, so
@@ -1808,13 +1817,26 @@ public class MainViewModel : INotifyPropertyChanged
             try
             {
                 string localPath = await _photoSourceResolver.ResolveLocalPathAsync(vm.Model);
-                List<BodyBox> bodies = _avatarBodyDetector is not null
-                    ? await Task.Run(() => _avatarBodyDetector.DetectBodies(localPath))
-                    : [];
 
-                if (bodies.Count < 2)
+                // Detected faces first: an avatar's head is what actually identifies its base,
+                // and it's a tiny part of the frame, so cropping to it is the difference between
+                // working and not. Only when a photo has no detected face at all does this fall
+                // back to the body detector / whole photo below.
+                var faces = facesByPhoto.GetValueOrDefault(vm.Model.Id, []);
+                List<BodyBox> bodies = faces.Count > 0
+                    ? faces.Select(AvatarHeadCrop.For).ToList()
+                    : _avatarBodyDetector is not null
+                        ? await Task.Run(() => _avatarBodyDetector.DetectBodies(localPath))
+                        : [];
+
+                if (bodies.Count <= 1)
                 {
-                    var (label, catalogId, confidence) = await Task.Run(() => _avatarClassifier.Classify(localPath));
+                    // One subject (or none to locate) - a single whole-photo label is the honest
+                    // answer, so it lands on Photo.AvatarType rather than as an AvatarRegion.
+                    BodyBox? box = bodies.Count == 1 ? bodies[0] : null;
+                    var (label, catalogId, confidence) = await Task.Run(() => box is { } b
+                        ? _avatarClassifier.Classify(localPath, (b.X, b.Y, b.Width, b.Height))
+                        : _avatarClassifier.Classify(localPath));
                     long? resolvedCatalogId = label is not null && catalogId is not null
                         ? _avatarCatalog.GetOrCreateByTrainedCatalogId(catalogId, label)
                         : null;
