@@ -72,13 +72,37 @@ public partial class PlayerFilterPicker : UserControl
         set => SetValue(CollapseWhenMultipleProperty, value);
     }
 
+    /// <summary>True while SetPlayerFilterText is writing the box's text itself, so
+    /// PlayerFilterTextBox_TextChanged can tell that apart from the user typing.</summary>
+    private bool _settingTextProgrammatically;
+
+    private Window? _hostWindow;
+
     public PlayerFilterPicker()
     {
         InitializeComponent();
+        Loaded += (_, _) =>
+        {
+            _hostWindow = Window.GetWindow(this);
+            if (_hostWindow is not null) _hostWindow.Deactivated += HostWindow_Deactivated;
+        };
         Unloaded += (_, _) =>
         {
             if (SearchSource is { } vm) vm.PropertyChanged -= Vm_PropertyChanged;
+            if (_hostWindow is not null) _hostWindow.Deactivated -= HostWindow_Deactivated;
+            _hostWindow = null;
+            PlayerFilterPopup.IsOpen = false;
         };
+    }
+
+    /// <summary>The popup is a separate topmost hwnd with StaysOpen="True", and Alt-Tabbing away
+    /// moves keyboard focus without raising the text box's (logical) LostFocus - so without this
+    /// the open suggestion list would float above whatever app the user switched to.</summary>
+    private void HostWindow_Deactivated(object? sender, EventArgs e)
+    {
+        if (!PlayerFilterPopup.IsOpen) return;
+        PlayerFilterPopup.IsOpen = false;
+        SyncDisplayText();
     }
 
     /// <summary>CollapseWhenMultiple's "N players filtered" summary depends on the whole
@@ -138,7 +162,9 @@ public partial class PlayerFilterPicker : UserControl
 
     private void SetPlayerFilterText(string text)
     {
-        PlayerFilterTextBox.Text = text;
+        _settingTextProgrammatically = true;
+        try { PlayerFilterTextBox.Text = text; }
+        finally { _settingTextProgrammatically = false; }
         PlayerFilterPlaceholder.Visibility = text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
@@ -160,8 +186,14 @@ public partial class PlayerFilterPicker : UserControl
         });
     }
 
+    /// <summary>Opens the suggestion list only for the user's own typing. SyncDisplayText also
+    /// writes the text - when LostFocus reverts a half-typed search, and whenever the selected
+    /// option's display text changes (e.g. its "(tagged/in-photos)" counts) - and reopening the
+    /// popup there left it stuck open over an unfocused box, with nothing left to close it
+    /// (found via a real report: a lone "Name (87/676)" box hanging above the Player field).</summary>
     private void PlayerFilterTextBox_TextChanged(object sender, TextChangedEventArgs e)
     {
+        if (_settingTextProgrammatically || !PlayerFilterTextBox.IsKeyboardFocusWithin) return;
         if (SearchSource is not { } vm) return;
         PlayerFilterPlaceholder.Visibility = PlayerFilterTextBox.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
         PlayerFilterListBox.ItemsSource = vm.SearchPlayerFilterOptions(PlayerFilterTextBox.Text);
