@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using VrcPhotoManager.Data;
 
 namespace VrcPhotoManager.Services;
@@ -17,6 +18,8 @@ public class CredentialStore
     private const int Pbkdf2Iterations = 200_000;
     private const string GistTokenKey = "github_gist_token";
     private const string DiscordBotTokenKey = "discord_bot_token";
+    private const string R2KeyKey = "r2_api_key";
+    private const string McpHttpKeyKey = "mcp_http_key";
 
     private readonly PhotoRepository _repo;
 
@@ -104,6 +107,33 @@ public class CredentialStore
         if (stored is null) return null;
         byte[] plain = ProtectedData.Unprotect(stored, null, DataProtectionScope.CurrentUser);
         return Encoding.UTF8.GetString(plain);
+    }
+
+    /// <summary>The Cloudflare R2 key pair for gallery videos. DPAPI-only like the gist token: it should be a
+    /// token for one bucket. Null removes it.</summary>
+    public void SaveR2Key(Gallery.R2Key? key) => _repo.SetSetting(R2KeyKey, key is null ? []
+        : ProtectedData.Protect(JsonSerializer.SerializeToUtf8Bytes(key), null, DataProtectionScope.CurrentUser));
+
+    /// <summary>Null when none is saved, or when it can't be decrypted (database copied from another account).</summary>
+    public Gallery.R2Key? LoadR2Key()
+    {
+        if (_repo.GetSetting(R2KeyKey) is not { Length: > 0 } stored) return null;
+        try { return JsonSerializer.Deserialize<Gallery.R2Key>(ProtectedData.Unprotect(stored, null, DataProtectionScope.CurrentUser)); }
+        catch (CryptographicException) { return null; }
+    }
+
+    /// <summary>The key Claude must send to McpHttpHost, made on first use. DPAPI-only: it is useless
+    /// off this PC. One that can't be decrypted (database copied from another account) is replaced.</summary>
+    public string GetOrCreateMcpHttpKey()
+    {
+        if (_repo.GetSetting(McpHttpKeyKey) is { } stored)
+        {
+            try { return Encoding.UTF8.GetString(ProtectedData.Unprotect(stored, null, DataProtectionScope.CurrentUser)); }
+            catch (CryptographicException) { }
+        }
+        string key = Mcp.McpHttpHost.NewKey();
+        _repo.SetSetting(McpHttpKeyKey, ProtectedData.Protect(Encoding.UTF8.GetBytes(key), null, DataProtectionScope.CurrentUser));
+        return key;
     }
 
     private static byte[] AesEncrypt(byte[] data, byte[] key)

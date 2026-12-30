@@ -20,6 +20,9 @@ public record ActiveJob(
     [property: JsonPropertyName("Original")] string Original,
     [property: JsonPropertyName("Status")] string Status);
 
+/// <summary>VRCDN answered with its sign-in page: the session is gone, and only a new login helps.</summary>
+public class VrcdnSessionExpiredException(string message) : InvalidOperationException(message);
+
 public record QuotaInfo(
     [property: JsonPropertyName("QuotaUsed")] long QuotaUsed,
     [property: JsonPropertyName("Quota")] long Quota);
@@ -56,7 +59,7 @@ public class VrcdnApiClient
         // than an error status - fail with a clear message instead of a cryptic JSON parse error.
         if (resp.Content.Headers.ContentType?.MediaType != "application/json")
         {
-            throw new InvalidOperationException(
+            throw new VrcdnSessionExpiredException(
                 "VRCDN session expired or invalid - log in again.");
         }
         return JsonDocument.Parse(text);
@@ -82,9 +85,9 @@ public class VrcdnApiClient
             // is possible but much rarer; lead with the actionable explanation either way.
             bool looksLikeLoginRedirect = html.Contains("id.vrcdn.live", StringComparison.OrdinalIgnoreCase)
                 || html.Contains("Account/Login", StringComparison.OrdinalIgnoreCase);
-            throw new InvalidOperationException(looksLikeLoginRedirect
-                ? "Session appears to be expired or invalid - log in again."
-                : "Could not determine VRCDN username from obj-files.php - your session may be expired (try logging in again), or VRCDN's page layout may have changed.");
+            if (looksLikeLoginRedirect)
+                throw new VrcdnSessionExpiredException("Session appears to be expired or invalid - log in again.");
+            throw new InvalidOperationException("Could not determine VRCDN username from obj-files.php - your session may be expired (try logging in again), or VRCDN's page layout may have changed.");
         }
 
         _cachedUsername = match.Groups[1].Value;

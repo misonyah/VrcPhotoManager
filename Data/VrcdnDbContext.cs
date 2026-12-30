@@ -19,6 +19,12 @@ public class VrcdnDbContext : DbContext
     public DbSet<AvatarRegion> AvatarRegions => Set<AvatarRegion>();
     public DbSet<AvatarCatalog> AvatarCatalogs => Set<AvatarCatalog>();
     public DbSet<Library> Libraries => Set<Library>();
+    public DbSet<GalleryUpload> GalleryUploads => Set<GalleryUpload>();
+    public DbSet<GalleryPlacement> GalleryPlacements => Set<GalleryPlacement>();
+
+    public DbSet<PhotoAnalysis> PhotoAnalyses => Set<PhotoAnalysis>();
+    public DbSet<MomentChoice> MomentChoices => Set<MomentChoice>();
+    public DbSet<PhotoQr> PhotoQrs => Set<PhotoQr>();
 
     private readonly string _dbPath;
 
@@ -56,6 +62,10 @@ public class VrcdnDbContext : DbContext
             entity.Property(p => p.FileHash).HasColumnName("file_hash");
             entity.Property(p => p.Thumbnail).HasColumnName("thumbnail");
             entity.Property(p => p.Rating).HasColumnName("rating");
+            // The default lets a build without this column keep inserting photos.
+            entity.Property(p => p.RatingByUser).HasColumnName("rating_by_user").HasDefaultValue(false);
+            entity.Property(p => p.UnsafeScore).HasColumnName("unsafe_score");
+            entity.Property(p => p.ShareDecision).HasColumnName("share_decision");
             entity.Property(p => p.AvatarType).HasColumnName("avatar_type");
             entity.Property(p => p.AvatarTypeConfidence).HasColumnName("avatar_type_confidence");
             entity.Property(p => p.AvatarCatalogId).HasColumnName("avatar_catalog_id");
@@ -84,6 +94,103 @@ public class VrcdnDbContext : DbContext
             entity.Property(p => p.RemoteSourceId).HasColumnName("remote_source_id");
             entity.Property(p => p.LastAccessedAt).HasColumnName("last_accessed_at");
             entity.Property(p => p.DiscordChannelId).HasColumnName("discord_channel_id");
+            entity.Property(p => p.UploadedWidth).HasColumnName("uploaded_width");
+            entity.Property(p => p.UploadedHeight).HasColumnName("uploaded_height");
+            entity.Property(p => p.PhotographerOverride).HasColumnName("photographer_override");
+            entity.Property(p => p.WorldOverride).HasColumnName("world_override");
+            entity.Property(p => p.CapturedOverride).HasColumnName("captured_override");
+            entity.Property(p => p.RemovedInVrChatAt).HasColumnName("removed_in_vrchat_at");
+            entity.Property(p => p.GalleryApprovedAt).HasColumnName("gallery_approved_at");
+            entity.Property(p => p.RejectedInVrChatAt).HasColumnName("rejected_in_vrchat_at");
+            entity.Property(p => p.Caption).HasColumnName("caption");
+        });
+
+        modelBuilder.Entity<GalleryUpload>(entity =>
+        {
+            entity.ToTable("gallery_uploads");
+            entity.HasKey(u => u.Id);
+            entity.HasIndex(u => u.ContentKey).IsUnique().HasFilter("content_key IS NOT NULL");
+            entity.HasIndex(u => u.RemoteId);
+
+            entity.Property(u => u.Id).HasColumnName("id");
+            entity.Property(u => u.Kind).HasColumnName("kind");
+            entity.Property(u => u.ContentKey).HasColumnName("content_key");
+            entity.Property(u => u.RemoteId).HasColumnName("remote_id");
+            entity.Property(u => u.RemoteUrl).HasColumnName("remote_url");
+            entity.Property(u => u.OriginalName).HasColumnName("original_name");
+            entity.Property(u => u.SizeBytes).HasColumnName("size_bytes");
+            entity.Property(u => u.Width).HasColumnName("width");
+            entity.Property(u => u.Height).HasColumnName("height");
+            entity.Property(u => u.LastExportGeneration).HasColumnName("last_export_generation");
+            entity.Property(u => u.Status).HasColumnName("status");
+            entity.Property(u => u.CreatedAt).HasColumnName("created_at");
+            entity.Property(u => u.PayloadJson).HasColumnName("payload_json");
+        });
+
+        modelBuilder.Entity<GalleryPlacement>(entity =>
+        {
+            entity.ToTable("gallery_placements");
+            entity.HasKey(p => p.PhotoId);
+            entity.HasOne<Photo>().WithOne().HasForeignKey<GalleryPlacement>(p => p.PhotoId).OnDelete(DeleteBehavior.Cascade);
+            entity.HasOne<GalleryUpload>().WithMany().HasForeignKey(p => p.SheetUploadId).OnDelete(DeleteBehavior.SetNull);
+            entity.HasOne<GalleryUpload>().WithMany().HasForeignKey(p => p.PackUploadId).OnDelete(DeleteBehavior.SetNull);
+
+            entity.Property(p => p.PhotoId).HasColumnName("photo_id");
+            entity.Property(p => p.RoomIndex).HasColumnName("room_index");
+            entity.Property(p => p.Slot).HasColumnName("slot");
+            entity.Property(p => p.RoomTitle).HasColumnName("room_title");
+            entity.Property(p => p.SheetUploadId).HasColumnName("sheet_upload_id");
+            entity.Property(p => p.TileX).HasColumnName("tile_x");
+            entity.Property(p => p.TileY).HasColumnName("tile_y");
+            entity.Property(p => p.TileW).HasColumnName("tile_w");
+            entity.Property(p => p.TileH).HasColumnName("tile_h");
+            entity.Property(p => p.PackUploadId).HasColumnName("pack_upload_id");
+            entity.Property(p => p.PackEntry).HasColumnName("pack_entry");
+            entity.Property(p => p.ExportedAt).HasColumnName("exported_at");
+        });
+
+        modelBuilder.Entity<PhotoAnalysis>(entity =>
+        {
+            entity.ToTable("photo_analysis");
+            entity.HasKey(a => a.PhotoId);
+            entity.HasOne<Photo>().WithOne().HasForeignKey<PhotoAnalysis>(a => a.PhotoId).OnDelete(DeleteBehavior.Cascade);
+
+            entity.Property(a => a.PhotoId).HasColumnName("photo_id").ValueGeneratedNever();
+            entity.Property(a => a.Version).HasColumnName("version");
+            entity.Property(a => a.Faces).HasColumnName("faces");
+            entity.Property(a => a.Smile).HasColumnName("smile");
+            entity.Property(a => a.EyesClosed).HasColumnName("eyes_closed");
+            entity.Property(a => a.Camera).HasColumnName("camera");
+            entity.Property(a => a.CutOff).HasColumnName("cut_off");
+            entity.Property(a => a.Gesture).HasColumnName("gesture");
+            entity.Property(a => a.Menu).HasColumnName("menu");
+            entity.Property(a => a.Sharpness).HasColumnName("sharpness");
+            entity.Property(a => a.Brightness).HasColumnName("brightness");
+            entity.Property(a => a.Tags).HasColumnName("tags");
+            entity.Property(a => a.Layout).HasColumnName("layout");
+        });
+
+        modelBuilder.Entity<PhotoQr>(entity =>
+        {
+            entity.ToTable("photo_qr");
+            entity.HasKey(q => q.PhotoId);
+            entity.HasOne<Photo>().WithOne().HasForeignKey<PhotoQr>(q => q.PhotoId).OnDelete(DeleteBehavior.Cascade);
+
+            entity.Property(q => q.PhotoId).HasColumnName("photo_id").ValueGeneratedNever();
+            entity.Property(q => q.Codes).HasColumnName("codes");
+            entity.Property(q => q.CheckedAt).HasColumnName("checked_at");
+        });
+
+        modelBuilder.Entity<MomentChoice>(entity =>
+        {
+            entity.ToTable("moment_choices");
+            entity.HasKey(c => c.PhotoId);
+            entity.HasOne<Photo>().WithOne().HasForeignKey<MomentChoice>(c => c.PhotoId).OnDelete(DeleteBehavior.Cascade);
+
+            entity.Property(c => c.PhotoId).HasColumnName("photo_id").ValueGeneratedNever();
+            entity.Property(c => c.ChoiceId).HasColumnName("choice_id");
+            entity.Property(c => c.Kept).HasColumnName("kept");
+            entity.Property(c => c.DecidedAt).HasColumnName("decided_at");
         });
 
         modelBuilder.Entity<AppSetting>(entity =>

@@ -15,9 +15,9 @@ public enum VrcUserAliasSource
 
 /// <summary>
 /// A past or alternate name for a VRC user id, searchable in the Tag Faces picker even
-/// before that person has ever been tagged (no FK to RegisteredPerson - a real example that
-/// prompted this: "computerfreaker" wasn't found searching "Emillia", one of their prior
-/// names, and wasn't a registered person at all yet). Capped at 6 per user id - see
+/// before that person has ever been tagged (no FK to RegisteredPerson - a real case that
+/// prompted this: a friend wasn't found by searching one of their prior names, and wasn't a
+/// registered person at all yet). Capped at 6 per user id - see
 /// FaceRepository.AddOrCaptureAlias for the eviction rule.
 /// </summary>
 public class VrcUserAlias

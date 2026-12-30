@@ -153,6 +153,9 @@ public class PhotoRepository
         FileHash = p.FileHash,
         HasThumbnail = p.Thumbnail != null,
         Rating = p.Rating,
+        RatingByUser = p.RatingByUser,
+        UnsafeScore = p.UnsafeScore,
+        ShareDecision = p.ShareDecision,
         AvatarType = p.AvatarType,
         AvatarTypeConfidence = p.AvatarTypeConfidence,
         AvatarCatalogId = p.AvatarCatalogId,
@@ -185,6 +188,11 @@ public class PhotoRepository
         RemoteSourceId = p.RemoteSourceId,
         LastAccessedAt = p.LastAccessedAt,
         DiscordChannelId = p.DiscordChannelId,
+        PhotographerOverride = p.PhotographerOverride,
+        WorldOverride = p.WorldOverride,
+        CapturedOverride = p.CapturedOverride,
+        RemovedInVrChatAt = p.RemovedInVrChatAt, GalleryApprovedAt = p.GalleryApprovedAt, RejectedInVrChatAt = p.RejectedInVrChatAt,
+        Caption = p.Caption,
     };
 
     public List<Photo> GetAll()
@@ -231,6 +239,25 @@ public class PhotoRepository
         context.Photos.Where(p => p.Id == id).ExecuteUpdate(s => s.SetProperty(p => p.FacesScanned, true));
     }
 
+    /// <summary>Forgets photos: their rows and everything stored about them. The files are the caller's business.</summary>
+    public void DeletePhotos(IReadOnlyCollection<long> ids)
+    {
+        using var context = NewContext();
+        using var transaction = context.Database.BeginTransaction();
+        var faces = context.DetectedFaces.Where(f => ids.Contains(f.PhotoId)).Select(f => f.Id);
+        context.FaceLabels.Where(l => faces.Contains(l.DetectedFaceId)).ExecuteDelete();
+        context.SuggestionLogs.Where(l => faces.Contains(l.DetectedFaceId)).ExecuteDelete();
+        context.DetectedFaces.Where(f => ids.Contains(f.PhotoId)).ExecuteDelete();
+        context.PersonReferencePhotos.Where(p => ids.Contains(p.PhotoId)).ExecuteDelete();
+        context.PhotoPlayers.Where(p => ids.Contains(p.PhotoId)).ExecuteDelete();
+        context.GamelogInferredPlayers.Where(p => ids.Contains(p.PhotoId)).ExecuteDelete();
+        context.AvatarRegions.Where(r => ids.Contains(r.PhotoId)).ExecuteDelete();
+        context.Photos.Where(p => ids.Contains(p.Id)).ExecuteDelete(); // the other tables cascade
+        transaction.Commit();
+    }
+
+    /// <summary>Stores what the photo file says. No world in it keeps the one already there,
+    /// like a name inferred from the gamelog.</summary>
     public void SetVrcxMetadata(
         long id, string? authorId, string? authorDisplayName, string? worldName, string? worldId,
         IEnumerable<(string UserId, string DisplayName)>? players = null)
@@ -239,15 +266,20 @@ public class PhotoRepository
         context.Photos.Where(p => p.Id == id).ExecuteUpdate(s => s
             .SetProperty(p => p.MetadataScanned, true)
             .SetProperty(p => p.AuthorId, authorId)
-            .SetProperty(p => p.AuthorDisplayName, authorDisplayName)
-            .SetProperty(p => p.WorldName, worldName)
-            .SetProperty(p => p.WorldId, worldId));
+            .SetProperty(p => p.AuthorDisplayName, authorDisplayName));
+        if (worldName is not null)
+            context.Photos.Where(p => p.Id == id).ExecuteUpdate(s => s
+                .SetProperty(p => p.WorldName, worldName)
+                .SetProperty(p => p.WorldId, worldId)
+                .SetProperty(p => p.WorldNameInferred, false));
 
         // Replace this photo's stored players (re-scanning shouldn't accumulate duplicates -
         // same idempotency approach as FaceRepository.InsertDetectedFaces).
         context.PhotoPlayers.Where(p => p.PhotoId == id).ExecuteDelete();
         if (players is not null)
         {
+            // A photo has recorded or gamelog-inferred players, never both.
+            context.GamelogInferredPlayers.Where(p => p.PhotoId == id).ExecuteDelete();
             foreach (var player in players)
             {
                 context.PhotoPlayers.Add(new PhotoPlayer { PhotoId = id, UserId = player.UserId, DisplayName = player.DisplayName });
@@ -432,10 +464,27 @@ public class PhotoRepository
         context.Photos.Where(p => p.Id == id).ExecuteUpdate(s => s.SetProperty(p => p.Selected, selected));
     }
 
+    /// <summary>A rating chosen by the user (null clears it).</summary>
     public void SetRating(long id, string? rating)
     {
         using var context = NewContext();
-        context.Photos.Where(p => p.Id == id).ExecuteUpdate(s => s.SetProperty(p => p.Rating, rating));
+        context.Photos.Where(p => p.Id == id)
+            .ExecuteUpdate(s => s.SetProperty(p => p.Rating, rating).SetProperty(p => p.RatingByUser, rating != null));
+    }
+
+    /// <summary>The scanner's result: always records the score, but only fills in a missing rating.</summary>
+    public void SetScannerRating(long id, string rating, double unsafeScore)
+    {
+        using var context = NewContext();
+        context.Photos.Where(p => p.Id == id)
+            .ExecuteUpdate(s => s.SetProperty(p => p.Rating, p => p.Rating ?? rating).SetProperty(p => p.UnsafeScore, unsafeScore));
+    }
+
+    /// <summary>SharePolicy.Ok, SharePolicy.Never, or null for no decision.</summary>
+    public void SetShareDecision(long id, string? decision)
+    {
+        using var context = NewContext();
+        context.Photos.Where(p => p.Id == id).ExecuteUpdate(s => s.SetProperty(p => p.ShareDecision, decision));
     }
 
     public void SetAvatarType(long id, string? avatarType, long? avatarCatalogId, float confidence)
@@ -521,14 +570,15 @@ public class PhotoRepository
     /// <summary>Every currently-uploaded photo's live URL, pixel dimensions, and world name -
     /// the data source for MainViewModel.UpdateVrcdnIndexAsync's Udon-world index file.
     /// AsNoTracking + a narrow projection (no Thumbnail blob) since this can run against the
-    /// whole library.</summary>
+    /// whole library. Photos SharePolicy blocks are left out: the index is public.</summary>
     public List<(string Url, int? Width, int? Height, string? WorldName)> GetUploadedPhotoUrlsForIndex()
     {
         using var context = NewContext();
         return context.Photos.AsNoTracking()
             .Where(p => p.RemoteStatus == RemoteStatus.Uploaded && p.RemoteUrl != null)
-            .Select(p => new { p.RemoteUrl, p.Width, p.Height, p.WorldName })
+            .Select(p => new { p.RemoteUrl, p.Width, p.Height, p.WorldName, p.Rating, p.ShareDecision })
             .AsEnumerable()
+            .Where(p => SharePolicy.IsAllowed(p.Rating, p.ShareDecision))
             .Select(p => (p.RemoteUrl!, p.Width, p.Height, p.WorldName))
             .ToList();
     }
@@ -563,6 +613,84 @@ public class PhotoRepository
         using var context = NewContext();
         context.Photos.Where(p => p.Id == id)
             .ExecuteUpdate(s => s.SetProperty(p => p.UploadedFormat, uploadedFormat));
+    }
+
+    /// <summary>Every uploaded photo with a remote id and URL, for the gallery export - without the
+    /// thumbnail blob, which the export never needs. Photos SharePolicy blocks are left out.</summary>
+    public List<Photo> GetGalleryCandidates()
+    {
+        using var context = NewContext();
+        return context.Photos.AsNoTracking()
+            .Where(p => p.RemoteStatus == RemoteStatus.Uploaded && p.RemoteUrl != null && p.RemoteId != null
+                && p.RemovedInVrChatAt == null && p.RejectedInVrChatAt == null)
+            .OrderBy(p => p.Id)
+            .Select(p => new Photo
+            {
+                Id = p.Id, LibraryId = p.LibraryId, LocalPath = p.LocalPath, RemoteSourceUrl = p.RemoteSourceUrl,
+                RemoteSourceId = p.RemoteSourceId, DiscordChannelId = p.DiscordChannelId, LastAccessedAt = p.LastAccessedAt,
+                FileSize = p.FileSize, Mtime = p.Mtime, Width = p.Width, Height = p.Height, Rating = p.Rating, ShareDecision = p.ShareDecision,
+                WorldName = p.WorldName, WorldId = p.WorldId, RemoteStatus = p.RemoteStatus, RemoteUrl = p.RemoteUrl,
+                RemoteId = p.RemoteId, UploadCropMode = p.UploadCropMode, UploadedOffsetX = p.UploadedOffsetX,
+                UploadedOffsetY = p.UploadedOffsetY, UploadedWidth = p.UploadedWidth, UploadedHeight = p.UploadedHeight,
+                AuthorId = p.AuthorId, AuthorDisplayName = p.AuthorDisplayName, PhotographerOverride = p.PhotographerOverride,
+                WorldOverride = p.WorldOverride, CapturedOverride = p.CapturedOverride, Caption = p.Caption,
+                GalleryApprovedAt = p.GalleryApprovedAt,
+            })
+            .AsEnumerable()
+            .Where(SharePolicy.IsAllowed)
+            .ToList();
+    }
+
+    /// <summary>The folder of every local library, by library id.</summary>
+    public IReadOnlyDictionary<long, string> GetLocalLibraryRoots()
+    {
+        using var context = NewContext();
+        return context.Libraries.Where(l => l.Type == LibraryType.LocalFolder && l.LocalPath != null).ToDictionary(l => l.Id, l => l.LocalPath!);
+    }
+
+    /// <summary>Saves the user's corrections (see PhotoInfo) for all these photos, or for none if it fails.</summary>
+    public void SetInfoOverrides(IReadOnlyCollection<long> ids, Services.Gallery.PhotoInfoChange change)
+    {
+        using var context = NewContext();
+        using var transaction = context.Database.BeginTransaction();
+        var rows = context.Photos.Where(p => ids.Contains(p.Id));
+        if (change.Photographer is { } photographer) rows.ExecuteUpdate(s => s.SetProperty(p => p.PhotographerOverride, photographer.Value));
+        if (change.World is { } world) rows.ExecuteUpdate(s => s.SetProperty(p => p.WorldOverride, world.Value));
+        if (change.Caption is { } caption) rows.ExecuteUpdate(s => s.SetProperty(p => p.Caption, caption.Value));
+        if (change.Captured is { } captured) rows.ExecuteUpdate(s => s.SetProperty(p => p.CapturedOverride, captured.Value));
+        transaction.Commit();
+    }
+
+    /// <summary>Records what the user decided about gallery photos, in VRChat or (approve) in the app. The newest decision
+    /// replaces the older ones.</summary>
+    public void SetGalleryDecision(IReadOnlyCollection<long> ids, Services.Gallery.GalleryDecision decision, DateTime utc)
+    {
+        DateTime? If(Services.Gallery.GalleryDecision d) => decision == d ? utc : null;
+        DateTime? removed = If(Services.Gallery.GalleryDecision.Remove), approved = If(Services.Gallery.GalleryDecision.Approve), rejected = If(Services.Gallery.GalleryDecision.Reject);
+        using var context = NewContext();
+        context.Photos.Where(p => ids.Contains(p.Id)).ExecuteUpdate(s => s.SetProperty(p => p.RemovedInVrChatAt, removed)
+            .SetProperty(p => p.GalleryApprovedAt, approved).SetProperty(p => p.RejectedInVrChatAt, rejected));
+    }
+
+    /// <summary>Uploaded photos with a URL whose served size is not recorded yet.</summary>
+    public List<(long Id, string RemoteUrl)> GetUploadedPhotosMissingSize()
+    {
+        using var context = NewContext();
+        return context.Photos
+            .Where(p => p.RemoteStatus == RemoteStatus.Uploaded && p.RemoteUrl != null && p.UploadedWidth == null)
+            .OrderBy(p => p.Id)
+            .Select(p => new { p.Id, p.RemoteUrl })
+            .AsEnumerable()
+            .Select(p => (p.Id, p.RemoteUrl!))
+            .ToList();
+    }
+
+    /// <summary>Records the served pixel size of a photo's upload (see Photo.UploadedWidth).</summary>
+    public void SetUploadedSize(long id, int width, int height)
+    {
+        using var context = NewContext();
+        context.Photos.Where(p => p.Id == id)
+            .ExecuteUpdate(s => s.SetProperty(p => p.UploadedWidth, width).SetProperty(p => p.UploadedHeight, height));
     }
 
     /// <summary>Snapshots CropOffsetX/Y into UploadedOffsetX/Y - the "what's really live"
@@ -651,6 +779,21 @@ public class PhotoRepository
         context.SaveChanges();
     }
 
+    /// <summary>After PhotoTurner: the new thumbnail, and every box moved to where its face or avatar is now.</summary>
+    public void SetTurned(long id, long fileSize, byte[] thumbnail)
+    {
+        using var context = NewContext();
+        var photo = context.Photos.First(p => p.Id == id);
+        (photo.FileSize, photo.FileHash, photo.Thumbnail) = (fileSize, null, thumbnail);
+        (photo.CropOffsetX, photo.CropOffsetY) = (-photo.CropOffsetX, -photo.CropOffsetY);
+        if (photo is { Width: int w, Height: int h })
+        {
+            foreach (var f in context.DetectedFaces.Where(f => f.PhotoId == id)) (f.X, f.Y) = (w - f.X - f.Width, h - f.Y - f.Height);
+            foreach (var r in context.AvatarRegions.Where(r => r.PhotoId == id)) (r.X, r.Y) = (w - r.X - r.Width, h - r.Y - r.Height);
+        }
+        context.SaveChanges();
+    }
+
     public void SetPendingRemovalRemoteId(long id, string? pendingRemovalRemoteId)
     {
         using var context = NewContext();
@@ -670,15 +813,7 @@ public class PhotoRepository
     // never already-jpg), not just the older Python pipeline's (vrcdn_upload.py)
     // already-reformatted pre-existing uploads it was originally written for.
     private static readonly Regex UploadedNamePattern = new(
-        @"^vrchat_(?<date>\d{8})_(?<time>\d{9})_(?<res>\d+x\d+)\.jpg$",
-        RegexOptions.IgnoreCase | RegexOptions.Compiled);
-
-    private static readonly Regex LocalNameDateFirstPattern = new(
-        @"^VRChat_(?<y>\d{4})-(?<mo>\d{2})-(?<d>\d{2})_(?<h>\d{2})-(?<mi>\d{2})-(?<s>\d{2})\.(?<ms>\d{3})_(?<res>\d+x\d+)\.",
-        RegexOptions.IgnoreCase | RegexOptions.Compiled);
-
-    private static readonly Regex LocalNameResFirstPattern = new(
-        @"^VRChat_(?<res>\d+x\d+)_(?<y>\d{4})-(?<mo>\d{2})-(?<d>\d{2})_(?<h>\d{2})-(?<mi>\d{2})-(?<s>\d{2})\.(?<ms>\d{3})\.",
+        @"^vrchat_(?<date>\d{8})_(?<time>\d{9})_(?<res>\d+x\d+)\.(jpe?g|png)$",
         RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
     // MainViewModel.UploadSelectedAsync appends "_<width>x<height>" to a cropped upload's
@@ -690,7 +825,7 @@ public class PhotoRepository
     // also happens to end in "_<res>.jpg", since VRChat's own native filenames always carry a
     // resolution suffix, so this only ever gets a chance once that's already been ruled out).
     private static readonly Regex CroppedUploadSuffixPattern = new(
-        @"_(?<cropW>\d+)x(?<cropH>\d+)\.jpg$", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+        @"_(?<cropW>\d+)x(?<cropH>\d+)\.(jpe?g|png)$", RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
     /// <summary>Normalized "date-time-resolution" key so an uploaded name and a local
     /// filename can be compared even though neither is a substring of the other.</summary>
@@ -700,12 +835,16 @@ public class PhotoRepository
         return m.Success ? $"{m.Groups["date"].Value}-{m.Groups["time"].Value}-{m.Groups["res"].Value.ToLowerInvariant()}" : null;
     }
 
+    /// <summary>The key of a file on VRCDN, with or without a crop size in its name; null when it is no VRChat photo's name.</summary>
+    public static string? UploadedNameKey(string uploadedName) =>
+        TryParseUploadedNameKey(CroppedUploadSuffixPattern.Replace(uploadedName, "") + ".jpg") ?? TryParseUploadedNameKey(uploadedName);
+
+    public static string? LocalNameKey(string localPath) => TryParseLocalNameKey(localPath);
+
     private static string? TryParseLocalNameKey(string localPath)
     {
-        string fileName = Path.GetFileName(localPath);
-        var m = LocalNameDateFirstPattern.Match(fileName);
-        m = m.Success ? m : LocalNameResFirstPattern.Match(fileName);
-        if (!m.Success) return null;
+        var m = Services.Gallery.CaptureTime.MatchName(Path.GetFileName(localPath));
+        if (m is null) return null;
 
         string date = $"{m.Groups["y"].Value}{m.Groups["mo"].Value}{m.Groups["d"].Value}";
         string time = $"{m.Groups["h"].Value}{m.Groups["mi"].Value}{m.Groups["s"].Value}{m.Groups["ms"].Value}";
@@ -727,6 +866,9 @@ public class PhotoRepository
     /// correctly marked Uploaded by an earlier sync (an earlier version of this method did
     /// exactly that, making every re-sync look like it regressed to 0 matches).
     /// </summary>
+    public static bool IsGalleryObject(string originalFileName) =>
+        originalFileName.StartsWith("gallery_", StringComparison.OrdinalIgnoreCase);
+
     public List<string> SyncRemoteMatches(IEnumerable<(string OriginalFileName, string Id, string Extension, long Size)> remoteObjects, string vrcdnUsername)
     {
         using var context = NewContext();
@@ -750,11 +892,17 @@ public class PhotoRepository
             .Where(c => c.Key is not null)
             .ToLookup(c => c.Key!);
 
+        // The old copy of a re-uploaded photo has the same name as the new one, and is deleted next.
+        var replaced = context.Photos.Where(p => p.PendingRemovalRemoteId != null).Select(p => p.PendingRemovalRemoteId!).ToHashSet();
         var claimed = new HashSet<long>();
         var unresolved = new List<string>();
 
         foreach (var obj in remoteObjects)
         {
+            // Gallery packs/sheets (and hand-uploaded gallery_* files) are never photos - see
+            // GalleryRepository; the sync caller records them there instead.
+            if (IsGalleryObject(obj.OriginalFileName) || replaced.Contains(obj.Id)) continue;
+
             long? matchId = candidates.FirstOrDefault(c => !claimed.Contains(c.Id) && c.LocalPath.EndsWith(obj.OriginalFileName))?.Id;
 
             // Set only when the cropped-suffix branch below actually resolves a match - the

@@ -365,8 +365,8 @@ public class FaceRepository(string dbPath)
         return person;
     }
 
-    /// <summary>Corrects a person's display name in place (e.g. a typo like "saya" ->
-    /// "sayakiss") - existing FaceLabels keep pointing at the same PersonId, so every photo
+    /// <summary>Corrects a person's display name in place (e.g. a typo like "alic" ->
+    /// "alice") - existing FaceLabels keep pointing at the same PersonId, so every photo
     /// already tagged with them picks up the corrected name automatically.</summary>
     public void RenamePerson(long personId, string newName)
     {
@@ -645,6 +645,22 @@ public class FaceRepository(string dbPath)
             .ToHashSet();
     }
 
+    /// <summary>Who is confirmed-tagged in which photo, for people with a known VRChat id - the
+    /// input for looking up what they were wearing (see WornAvatars). One entry per person and photo.</summary>
+    public List<(long PhotoId, string VrcUserId, string Name)> GetTaggedVrcUsers()
+    {
+        using var context = NewContext();
+        return (from label in context.FaceLabels
+                where label.Confirmed
+                join face in context.DetectedFaces on label.DetectedFaceId equals face.Id
+                where !face.Deleted
+                join person in context.RegisteredPeople on label.PersonId equals (long?)person.Id
+                where person.VrcUserId != null && person.VrcUserId != ""
+                select new { face.PhotoId, person.VrcUserId, person.Name })
+            .Distinct().AsEnumerable()
+            .Select(x => (x.PhotoId, x.VrcUserId!, x.Name)).ToList();
+    }
+
     public void SetVrcProfileThumbnail(long personId, byte[] thumbnail)
     {
         using var context = NewContext();
@@ -746,7 +762,7 @@ public class FaceRepository(string dbPath)
     /// Faces' "this looks like someone VRCX already knows" merge prompt (found via a real
     /// report: tagging someone by typed name before their VRC identity was known, then VRCX
     /// search later turning up the same person under their real account, left two separate
-    /// person rows - "Lumiichu" and "Lumiichu (manual)" - for the same human). If nobody else
+    /// person rows - "Alice" and "Alice (manual)" - for the same human). If nobody else
     /// is linked to that VrcUserId yet, this is a simple relink: the manual person's existing
     /// FaceLabels/PersonReferencePhotos need no changes since they still point at the same
     /// PersonId. If another RegisteredPerson row is ALREADY linked to that VrcUserId (a true

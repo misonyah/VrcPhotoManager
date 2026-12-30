@@ -27,6 +27,7 @@ public class WdTaggerService : IDisposable
 
     private readonly InferenceSession _session;
     private readonly int[] _ratingIndices;
+    private readonly Dictionary<string, int> _tagIndices;
     // Guards session.Run() only - NOT Preprocess(), which is pure CPU work safe to run
     // concurrently across threads. A DirectML-backed InferenceSession is not safe to call
     // Run() on from multiple threads at once despite ONNX Runtime's general docs describing
@@ -36,10 +37,11 @@ public class WdTaggerService : IDisposable
     // feedback-onnx-directml-concurrency-crash memory for the incident.
     private readonly object _inferenceLock = new();
 
-    private WdTaggerService(InferenceSession session, int[] ratingIndices)
+    private WdTaggerService(InferenceSession session, int[] ratingIndices, Dictionary<string, int> tagIndices)
     {
         _session = session;
         _ratingIndices = ratingIndices;
+        _tagIndices = tagIndices;
     }
 
     public static WdTaggerService? TryCreate(string modelDir, out string? error)
@@ -61,7 +63,7 @@ public class WdTaggerService : IDisposable
 
             var session = new InferenceSession(modelPath, sessionOptions);
             int[] ratingIndices = ParseRatingIndices(tagsPath);
-            return new WdTaggerService(session, ratingIndices);
+            return new WdTaggerService(session, ratingIndices, ParseTagIndices(tagsPath));
         }
         catch (Exception ex)
         {
@@ -95,31 +97,51 @@ public class WdTaggerService : IDisposable
         return indices;
     }
 
+    // Same row-to-output mapping as ParseRatingIndices.
+    private static Dictionary<string, int> ParseTagIndices(string tagsCsvPath) => File.ReadLines(tagsCsvPath).Skip(1)
+        .Select((line, i) => (Parts: line.Split(','), Index: i))
+        .Where(r => r.Parts.Length >= 3)
+        .GroupBy(r => r.Parts[1]).ToDictionary(g => g.Key, g => g.First().Index);
+
+    /// <summary>A tag's position in TagScores, or -1 when the model doesn't know it.</summary>
+    public int IndexOfTag(string name) => _tagIndices.GetValueOrDefault(name, -1);
+
+    /// <summary>Every tag's score (0-1) for an image or a crop of one. The image must be frozen or owned
+    /// by the calling thread.</summary>
+    public float[] TagScores(BitmapSource image) => Run(Preprocess(image));
+
     /// <summary>Returns the top-scoring rating (general/sensitive/questionable/explicit).</summary>
-    public string ClassifyRating(string imagePath)
+    public string ClassifyRating(string imagePath) => ClassifyRatingScored(imagePath).Rating;
+
+    /// <summary>The top-scoring rating, and the higher score of questionable and explicit (see
+    /// Photo.UnsafeScore).</summary>
+    public (string Rating, double UnsafeScore) ClassifyRatingScored(string imagePath)
     {
-        float[] input = Preprocess(imagePath);
-        float[] output;
-        lock (_inferenceLock)
-        {
-            var tensor = new DenseTensor<float>(input, [1, InputSize, InputSize, 3]);
-            using var results = _session.Run([NamedOnnxValue.CreateFromTensor(_session.InputMetadata.Keys.First(), tensor)]);
-            output = results.First().AsEnumerable<float>().ToArray();
-        }
+        float[] output = Run(Preprocess(imagePath));
 
         int bestSlot = 0;
         for (int i = 1; i < _ratingIndices.Length; i++)
         {
             if (output[_ratingIndices[i]] > output[_ratingIndices[bestSlot]]) bestSlot = i;
         }
-        return RatingNames[bestSlot];
+        return (RatingNames[bestSlot], Math.Max(output[_ratingIndices[2]], output[_ratingIndices[3]]));
     }
 
-    private static float[] Preprocess(string imagePath)
+    private float[] Run(float[] input)
     {
-        var decoder = BitmapDecoder.Create(new Uri(imagePath), BitmapCreateOptions.None, BitmapCacheOption.OnLoad);
-        BitmapSource source = decoder.Frames[0];
+        lock (_inferenceLock)
+        {
+            var tensor = new DenseTensor<float>(input, [1, InputSize, InputSize, 3]);
+            using var results = _session.Run([NamedOnnxValue.CreateFromTensor(_session.InputMetadata.Keys.First(), tensor)]);
+            return results.First().AsEnumerable<float>().ToArray();
+        }
+    }
 
+    private static float[] Preprocess(string imagePath) =>
+        Preprocess(BitmapDecoder.Create(new Uri(imagePath), BitmapCreateOptions.None, BitmapCacheOption.OnLoad).Frames[0]);
+
+    private static float[] Preprocess(BitmapSource source)
+    {
         // Cap the initial decode - the model only sees 448x448 in the end, no need to hold a
         // multi-thousand-pixel original in memory just to immediately downscale it.
         if (source.PixelWidth > 1024 || source.PixelHeight > 1024)

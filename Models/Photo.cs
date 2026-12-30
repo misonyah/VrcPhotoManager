@@ -65,6 +65,17 @@ public class Photo
 
     public byte[]? Thumbnail { get; set; }
     public string? Rating { get; set; }
+
+    /// <summary>True when the user set Rating by hand, false when the scanner did (or it predates this
+    /// field) - only hand-set ratings are worth learning from.</summary>
+    public bool RatingByUser { get; set; }
+
+    /// <summary>The scanner's higher score of questionable and explicit (0-1), or null when never scored.
+    /// Orders the rating review.</summary>
+    public double? UnsafeScore { get; set; }
+
+    /// <summary>The user's own call, SharePolicy.Ok or SharePolicy.Never, or null. Beats any rating.</summary>
+    public string? ShareDecision { get; set; }
     public string? AvatarType { get; set; }
     public float? AvatarTypeConfidence { get; set; }
 
@@ -164,6 +175,29 @@ public class Photo
     /// succeeds. Also drives the orange (vs. gold) selection-border hint in MainWindow.xaml -
     /// "this selected photo will replace something already on VRCDN when uploaded".</summary>
     public string? PendingRemovalRemoteId { get; set; }
+
+    /// <summary>Pixel size of the uploaded (served) file - fit and crop make it differ from
+    /// Width/Height. Null for uploads made before this was recorded until the gallery export
+    /// backfills it from the served PNG's header.</summary>
+    public int? UploadedWidth { get; set; }
+    public int? UploadedHeight { get; set; }
+
+    /// <summary>The user's own corrections for the gallery (Edit Info), null = use what was detected. See PhotoInfo.
+    /// PhotographerOverride "" means "show no credit"; CapturedOverride is a local ISO 8601 time without offset.</summary>
+    public string? PhotographerOverride { get; set; }
+    public string? WorldOverride { get; set; }
+    public string? CapturedOverride { get; set; }
+
+    /// <summary>A line of the user's own on the photo's plate in the gallery.</summary>
+    public string? Caption { get; set; }
+
+    /// <summary>When the user took this photo off the gallery from inside VRChat (UTC), or null. It stays out of the gallery,
+    /// but on this PC and on VRCDN, until the user puts it back.</summary>
+    public DateTime? RemovedInVrChatAt { get; set; }
+
+    /// <summary>When the user approved or rejected this photo in the gallery's review room (UTC), or null.</summary>
+    public DateTime? GalleryApprovedAt { get; set; }
+    public DateTime? RejectedInVrChatAt { get; set; }
 
     /// <summary>
     /// Only ever populated by a query that deliberately projects it (never loading the

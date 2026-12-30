@@ -37,12 +37,17 @@ public partial class MainWindow : Window
         InitializeComponent();
         var viewModel = new MainViewModel();
         DataContext = viewModel;
+        viewModel.WatchWorldDecisions();
         RestoreWindowBounds(viewModel);
 
         _hoverTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(0.25) };
         _hoverTimer.Tick += HoverTimer_Tick;
 
         viewModel.ToastRequested += ShowToast;
+        // Owned by whichever app window the change came from (usually Filter Photos), so the
+        // question appears over the control that was just changed.
+        viewModel.ConfirmDeselectHidden = warning => Views.ConfirmDeselectWindow.Ask(
+            Application.Current.Windows.OfType<Window>().FirstOrDefault(w => w.IsActive) ?? this, warning);
         // See MainViewModel.RowsRebuilt's doc comment - container recycling can silently
         // reassign a stale _hoverTarget to the wrong photo after a rebuild (e.g. right after an
         // upload) without ever firing MouseLeave on it first.
@@ -60,6 +65,7 @@ public partial class MainWindow : Window
             SaveSessionState(viewModel);
             viewModel.RequestShutdown();
         };
+        Activated += (_, _) => viewModel.RefreshRescanSuggestion();
         PreviewMouseWheel += MainWindow_PreviewMouseWheel;
         PreviewKeyDown += MainWindow_PreviewKeyDown;
     }
@@ -425,6 +431,50 @@ public partial class MainWindow : Window
         new Views.AboutWindow().Show();
     }
 
+    private void PhotographersButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (DataContext is not MainViewModel vm) return;
+        HidePreviewOverlay();
+        new Views.PhotographersWindow(vm.LoadPhotographerStats()) { Owner = this }.Show();
+    }
+
+    private Views.QrCodesWindow? _qrCodesWindow;
+
+    private void QrCodesButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (DataContext is not MainViewModel vm) return;
+        HidePreviewOverlay();
+        if (_qrCodesWindow is not null) { _qrCodesWindow.Activate(); return; }
+        _qrCodesWindow = new Views.QrCodesWindow(vm) { Owner = this };
+        _qrCodesWindow.Closed += (_, _) => _qrCodesWindow = null;
+        _qrCodesWindow.Show();
+    }
+
+    private void ReviewRatingsButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (DataContext is not MainViewModel vm) return;
+        HidePreviewOverlay();
+        new Views.RatingReviewWindow(vm.GetReviewQueue(), vm.PhotoSourceResolver) { Owner = this }.ShowDialog();
+        vm.RefreshAfterReview();
+    }
+
+    private void BestPhotosButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (DataContext is not MainViewModel vm) return;
+        if (!vm.CanOpenBestPhotos) { vm.StatusMessage = "Still loading. Try Best Photos again in a moment."; return; }
+        HidePreviewOverlay();
+        new Views.BestPhotosWindow(vm) { Owner = this }.ShowDialog();
+    }
+
+    private void CleanUpGalleryButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (DataContext is not MainViewModel vm) return;
+        if (!vm.CanCleanUpGallery) { vm.StatusMessage = "Set up the dynamic gallery first."; return; }
+        if (!vm.CanOpenBestPhotos) { vm.StatusMessage = "Still loading. Try again in a moment."; return; }
+        HidePreviewOverlay();
+        new Views.CleanUpWindow(vm) { Owner = this }.ShowDialog();
+    }
+
     private void SettingsButton_Click(object sender, RoutedEventArgs e)
     {
         if (DataContext is not MainViewModel vm) return;
@@ -437,7 +487,40 @@ public partial class MainWindow : Window
         if ((sender as MenuItem)?.DataContext is not PhotoViewModel photo) return;
         if (DataContext is not MainViewModel vm) return;
         HidePreviewOverlay();
-        new Views.MetadataWindow(photo, vm.Repo).Show();
+        new Views.MetadataWindow(photo, vm.Repo, vm.LoadPhotoInfo()).Show();
+    }
+
+    private void EditInfo_Click(object sender, RoutedEventArgs e)
+    {
+        if ((sender as MenuItem)?.DataContext is not PhotoViewModel photo) return;
+        if (DataContext is not MainViewModel vm) return;
+        HidePreviewOverlay();
+        var photos = vm.InfoTargets(photo);
+        var window = new Views.EditInfoWindow(photos.Select(p => p.Model).ToList(), vm.LoadPhotoInfo()) { Owner = this };
+        if (window.ShowDialog() == true) vm.SavePhotoInfo(photos, window.Result);
+    }
+
+    private void TakeOutOfGallery_Click(object sender, RoutedEventArgs e)
+    {
+        if ((sender as MenuItem)?.DataContext is not PhotoViewModel photo) return;
+        if (DataContext is not MainViewModel vm) return;
+        vm.RemoveFromGallery([.. vm.InfoTargets(photo).Where(p => p.CanTakeOutOfGallery)]);
+    }
+
+    private async void TurnPhotos_Click(object sender, RoutedEventArgs e)
+    {
+        if ((sender as MenuItem)?.DataContext is not PhotoViewModel photo) return;
+        if (DataContext is not MainViewModel vm) return;
+        HidePreviewOverlay();
+        await vm.TurnPhotosAsync(vm.InfoTargets(photo), new System.Windows.Interop.WindowInteropHelper(this).Handle);
+    }
+
+    private async void DeletePhotos_Click(object sender, RoutedEventArgs e)
+    {
+        if ((sender as MenuItem)?.DataContext is not PhotoViewModel photo) return;
+        if (DataContext is not MainViewModel vm) return;
+        HidePreviewOverlay();
+        await vm.DeletePhotosAsync(vm.InfoTargets(photo), this);
     }
 
     private void CopyVrcdnUrl_Click(object sender, RoutedEventArgs e)
@@ -549,6 +632,7 @@ public partial class MainWindow : Window
             _openTagFacesWindow = null;
             vm.ApplyFaceCounts();
             vm.RefreshPlayerFilterOptions();
+            _ = vm.RefreshWornAvatarsAsync();
             // The selected filter's DisplayText (e.g. a "(tagged)" suffix) can change as a
             // result of tagging - resync the box so it doesn't show stale text for the
             // still-active selection.

@@ -11,7 +11,7 @@ namespace VrcPhotoManager.Views;
 
 public partial class MetadataWindow : Window
 {
-    public MetadataWindow(PhotoViewModel photo, PhotoRepository repo)
+    public MetadataWindow(PhotoViewModel photo, PhotoRepository repo, Services.Gallery.PhotoInfo info)
     {
         InitializeComponent();
         DialogWindowBehavior.HideMinimizeAndMaximizeButtons(this);
@@ -38,6 +38,13 @@ public partial class MetadataWindow : Window
         p.Inlines.Add(VrcLink(m.WorldId, m.WorldName ?? "-", "https://vrchat.com/home/world/{0}"));
         if (m.WorldNameInferred) p.Inlines.Add(new Run(" (inferred from gamelog)"));
         p.Inlines.Add(new Run("\n"));
+
+        static string Own(string? value) => value is null ? "" : " (set by you)";
+        p.Inlines.Add(new Run("\nIn the gallery:\n"));
+        p.Inlines.Add(new Run($"  Photo by:  {info.Photographer(m) ?? "(no credit)"}{Own(m.PhotographerOverride)}\n"));
+        p.Inlines.Add(new Run($"  World:     {Services.Gallery.PhotoInfo.World(m) ?? "-"}{Own(m.WorldOverride)}\n"));
+        p.Inlines.Add(new Run($"  Date:      {Services.Gallery.PhotoDate.Display(Services.Gallery.PhotoInfo.Captured(m))}{Own(m.CapturedOverride)}\n"));
+        p.Inlines.Add(new Run($"  Caption:   {m.Caption ?? "-"}\n\n"));
 
         p.Inlines.Add(new Run("Players:\n"));
         var players = repo.GetPlayersForPhoto(m.Id);

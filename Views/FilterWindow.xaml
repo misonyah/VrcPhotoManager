@@ -7,6 +7,7 @@
         WindowStyle="ToolWindow" ShowInTaskbar="False">
     <Window.Resources>
         <views:RequireExcludeTextConverter x:Key="RequireExcludeTextConverter" />
+        <views:ConfidenceLabelConverter x:Key="ConfidenceLabelConverter" />
         <BooleanToVisibilityConverter x:Key="BoolToVisibilityConverter" />
     </Window.Resources>
     <!-- SizeToContent="Height" above makes the window grow/shrink with the player-filter list
@@ -22,7 +23,24 @@
 
         <TextBlock Text="Status:" Margin="0,0,0,4" ToolTip="Filter by VRCDN upload status." />
         <ComboBox ItemsSource="{Binding StatusFilterOptions}" SelectedItem="{Binding StatusFilter}" Margin="0,0,0,12"
-                  ToolTip="Filter by VRCDN upload status." />
+                  ToolTip="Filter by whether a photo is on VRCDN or in the gallery.">
+            <ComboBox.ItemTemplate>
+                <DataTemplate>
+                    <TextBlock>
+                        <TextBlock.Style>
+                            <Style TargetType="TextBlock">
+                                <Setter Property="Text" Value="{Binding}" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding}" Value="NotUploaded">
+                                        <Setter Property="Text" Value="Not uploaded" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </TextBlock.Style>
+                    </TextBlock>
+                </DataTemplate>
+            </ComboBox.ItemTemplate>
+        </ComboBox>
 
         <TextBlock Text="Uploaded as:" Margin="0,0,0,4"
                    ToolTip="Filter by which crop (if any) a photo was uploaded to VRCDN with." />
@@ -115,7 +133,10 @@
                       Margin="0,0,16,0"
                       ToolTip="Only show photos where you've confirmed a face tag for this person.&#10;Turn off to also include photos where VRCX just recorded them as present." />
             <CheckBox Content="Own only" IsChecked="{Binding OwnPhotosOnlyFilter}" IsEnabled="{Binding CanFilterOwnPhotosOnly}"
+                      Margin="0,0,16,0"
                       ToolTip="Only show photos VRChat itself recorded you as the photographer for (via embedded PNG metadata).&#10;Excludes photos taken by someone else in the same instance, even if they ended up in your library." />
+            <CheckBox Content="Selected only" IsChecked="{Binding SelectedOnlyFilter}"
+                      ToolTip="Show only the photos you've selected.&#10;A photo you deselect here stays visible (dimmed) until you change a filter, so a mis-click is easy to undo." />
         </StackPanel>
 
         <TextBlock Text="Faces:" Margin="0,0,0,4"
@@ -132,8 +153,16 @@
                    ToolTip="Hide face-match suggestions below this confidence.&#10;All the way left = off (show everything).&#10;This isn't a percentage - most good matches fall between about 0.15 and 0.5, so the slider is scaled to that range." />
         <DockPanel Margin="0,0,0,12"
                    ToolTip="Hide face-match suggestions below this confidence.&#10;All the way left = off (show everything).&#10;This isn't a percentage - most good matches fall between about 0.15 and 0.5, so the slider is scaled to that range.">
-            <TextBlock DockPanel.Dock="Right" Text="{Binding MinSuggestionConfidenceLabel}" Width="32" Margin="4,0,0,0" />
-            <Slider Minimum="0" Maximum="0.5" Value="{Binding MinSuggestionConfidence}" />
+            <TextBlock DockPanel.Dock="Right" Width="32" Margin="4,0,0,0">
+                <TextBlock.Text>
+                    <MultiBinding Converter="{StaticResource ConfidenceLabelConverter}">
+                        <Binding Path="Value" ElementName="ConfidenceSlider" />
+                        <Binding Path="MinSuggestionConfidence" />
+                        <Binding Path="Maximum" ElementName="ConfidenceSlider" />
+                    </MultiBinding>
+                </TextBlock.Text>
+            </TextBlock>
+            <Slider x:Name="ConfidenceSlider" Minimum="0" Maximum="0.5" Value="{Binding MinSuggestionConfidence, UpdateSourceTrigger=Explicit}" views:CommitOnReleaseSlider.IsEnabled="True" />
         </DockPanel>
 
         <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">

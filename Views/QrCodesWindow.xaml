@@ -1,0 +1,45 @@
+<Window x:Class="VrcPhotoManager.Views.QrCodesWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="QR Codes" Width="680" Height="520" MinWidth="460" MinHeight="300">
+    <Window.Resources>
+        <BooleanToVisibilityConverter x:Key="WhenTrue" />
+    </Window.Resources>
+    <DockPanel Margin="12">
+        <TextBlock DockPanel.Dock="Top" Text="{Binding QrSummary}" TextWrapping="Wrap" Margin="0,0,0,8" />
+        <DockPanel DockPanel.Dock="Bottom" Margin="0,8,0,0" LastChildFill="False">
+            <Button DockPanel.Dock="Left" Content="{Binding QrCheckButton}" Command="{Binding CheckOlderForQrCommand}" Padding="10,4"
+                    ToolTip="{Binding QrCheckTooltip}" ToolTipService.ShowOnDisabled="True" />
+            <Button DockPanel.Dock="Left" Content="Stop" Command="{Binding StopQrCheckCommand}" Padding="10,4" Margin="8,0,0,0"
+                    Visibility="{Binding QrChecking, Converter={StaticResource WhenTrue}}" ToolTip="Stops the check. What was checked stays checked." />
+            <Button DockPanel.Dock="Right" Content="Close" Click="Close_Click" Padding="10,4" IsCancel="True" />
+        </DockPanel>
+        <Grid>
+            <ListBox ItemsSource="{Binding QrCodeRows}" HorizontalContentAlignment="Stretch"
+                     ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                     VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling">
+                <ListBox.ItemTemplate>
+                    <DataTemplate>
+                        <DockPanel Margin="2,4">
+                            <Button DockPanel.Dock="Left" Click="OpenPhoto_Click" Width="112" Height="63" Padding="0" Margin="0,0,10,0"
+                                    ToolTip="Open the photo." AutomationProperties.Name="Open the photo">
+                                <Image Source="{Binding Photo.Thumbnail}" Stretch="Uniform" />
+                            </Button>
+                            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="8,0,0,0">
+                                <Button Content="Open link" Click="OpenLink_Click" IsEnabled="{Binding CanOpen}" Padding="8,3"
+                                        ToolTip="{Binding OpenTooltip}" ToolTipService.ShowOnDisabled="True" />
+                                <Button Content="Copy" Click="Copy_Click" Padding="8,3" Margin="6,0,0,0" ToolTip="Copy what the code says." />
+                            </StackPanel>
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock Text="{Binding Code}" TextWrapping="Wrap" MaxHeight="50" TextTrimming="CharacterEllipsis" ToolTip="{Binding Code}" />
+                                <TextBlock Text="{Binding Details}" Foreground="Gray" FontSize="11" TextTrimming="CharacterEllipsis" Margin="0,2,0,0" />
+                            </StackPanel>
+                        </DockPanel>
+                    </DataTemplate>
+                </ListBox.ItemTemplate>
+            </ListBox>
+            <TextBlock Text="{Binding QrEmptyText}" TextWrapping="Wrap" TextAlignment="Center" Foreground="Gray" Margin="40"
+                       HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False" />
+        </Grid>
+    </DockPanel>
+</Window>

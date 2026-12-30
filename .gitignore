@@ -36,3 +36,9 @@ design_time.db
 
 # Serena MCP local configuration and state - not repo content.
 .serena/
+
+# xUnit blame/hang output
+TestResults/
+
+# Working docs are kept outside this repo.
+/docs/

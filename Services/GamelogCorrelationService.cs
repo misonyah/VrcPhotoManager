@@ -16,11 +16,6 @@ namespace VrcPhotoManager.Services;
 /// </summary>
 public class GamelogCorrelationService : IDisposable
 {
-    // Single-account machine (see project CLAUDE.md) - VRCX names this table after the local
-    // account's VRChat user id with "usr_" stripped and dashes removed. Same identifier
-    // VrcxProfileLookupService uses for its own table names.
-    private const string LocalAccountIdNoPrefix = "f9065286b1f24b7fa00815fc2a117546";
-
     private readonly SqliteConnection _conn;
     private readonly List<(DateTime StartUtc, string Location, string? WorldName, string? WorldId, long TimeMs)> _visits;
 

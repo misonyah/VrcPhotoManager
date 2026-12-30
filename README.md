@@ -22,6 +22,12 @@ upload status per photo, instead of blanket-uploading a whole library by filter 
 - **Thumbnail grid** — adjustable size, hover preview (after a brief pause so scrolling
   doesn't spam previews), scrolls smoothly through large libraries via real UI virtualization.
   Click a thumbnail (or its checkbox) to select it.
+- **New photos appear by themselves** — the app watches your library folders and adds each photo when
+  VRChat has saved it. Photos taken while the app was closed are added at the next start. Discord
+  libraries still need **Scan Libraries**.
+- **QR codes** — new photos are checked for QR codes, and **QR Codes…** lists what was found, newest
+  first, with buttons to open or copy the link. Older photos are checked when you ask for it, and no
+  photo is read twice. Uses [zxing-cpp](https://github.com/zxing-cpp/zxing-cpp) on your own PC.
 - **Filter & sort** — by rating, upload status, detected-face count, VRCX-recorded world
   occupancy, and face-match suggestion confidence. The player filter is a fuzzy, Unicode-
   tolerant autocomplete search (matches stylized VRChat names and recorded aliases, not just
@@ -37,6 +43,10 @@ upload status per photo, instead of blanket-uploading a whole library by filter 
   Booth.pm avatar listings (see [Local model setup](#local-model-setup)). Shown as a thumbnail
   badge and filterable via the Avatar dropdown; below-confidence results are tracked separately
   from never-classified ones so a later, more complete model can be re-run against just those.
+- **Avatars from VRCX** — for friends you've tagged, the badge shows the avatar VRCX recorded them
+  wearing when the photo was taken (hover for who wore what), and the Avatar dropdown filters by its
+  name or by base ("Manuka"). Photos where VRCX may have missed a change get no name. Your own
+  avatars aren't covered: VRCX only keeps the last time you wore each one.
 - **Local anime-face detection** — **Detect Faces** finds anime-style faces (an LBP cascade
   trained for stylized/rendered faces, since detectors trained on real photos miss VRChat
   avatars) and shows a per-photo face count. Ships bundled with the app, no separate setup.
@@ -62,9 +72,12 @@ upload status per photo, instead of blanket-uploading a whole library by filter 
     VRCX's friends list and gamelog. Tag Faces' search reads this cache instead of querying
     VRCX live (which gets slow on a long play history), so run this occasionally to pick up
     new friends, renames, or people you've recently played with.
+- **Rescan suggestion** — a dismissible bar above the grid offers **Rescan now** once the last
+  library scan is a week old, if you have a Discord library or a folder that can't be watched.
 - **VRCX metadata capture** — Scan Library reads the author, world, and player list VRCX embeds
   directly into each screenshot's PNG metadata at capture time (both display names and stable
-  VRChat user IDs), when VRCX was running to record it. Right-click a photo → **View
+  VRChat user IDs), when VRCX was running to record it. Otherwise the author and world VRChat itself writes
+  are used, also from photos edited with Lightroom. Right-click a photo → **View
   Metadata...** to see everything captured for it.
 - **Crop Print Borders** — detects photos in VRChat's in-game "Print" format (padded to
   2048×1440) and crops the white border back to the real 1920×1080 content, without touching
@@ -72,9 +85,23 @@ upload status per photo, instead of blanket-uploading a whole library by filter 
 - **SQLite-backed, EF Core 10** — tracks local file metadata, ratings, and per-photo upload
   status, with automatic migrations on startup.
 - **Session login via embedded WebView2** — no external browser required; the login flow
-  happens inside the app. If the session expires, the app automatically retries in the
-  background (reusing the still-valid underlying Patreon login) before falling back to asking
-  you to log in again — see the Login button's tooltip/red highlight if it can't recover.
+  happens inside the app. An expired session is renewed in the background, also at startup, by
+  reusing your saved Patreon login. If Patreon needs you to sign in or approve access, the login
+  window opens once per run. The login is kept in the app's data folder, so updates don't lose it.
+- **Sharing block** — photos rated questionable or explicit, not rated yet, or marked "Never share"
+  can't be uploaded and are left out of the gallery and the VRCDN index. Mark a photo "OK to share"
+  or "Never share" by right-clicking it, or go through the doubtful ones with **Review Ratings**
+  (O = OK, N = never, Space = skip, Backspace = back). Your choice always beats the rating. Photos
+  already on VRCDN are never removed by themselves: filter Status by "Blocked, on VRCDN".
+- **Best Photos** — groups near-identical shots into moments and picks the best one: smiles, eyes on
+  the camera, nobody cut off, sharp, no menus in view. It asks you about close calls (number keys
+  mark photos, Enter = keep, N = none, Space = skip, Backspace = back), ranks the moments (friends,
+  reunions, group photos, special days, not too many from one evening) and lists what to upload next
+  and which photos on VRCDN are repeats. It only selects them; you still press Upload Selected or
+  Remove from VRCDN. Click a photo to leave it out (it stays left out next time), right-click to
+  see it large, where the arrow keys flip between shots and you can choose directly. Prints and other pictures not taken with the VRChat camera are left out. After 40
+  choices it checks whether learning your taste works better than its standard rules, and uses it
+  only then. Run Detect Faces and Classify Ratings first.
 - **Sync Metadata** — reconciles the local index against what's actually on VRCDN (matching by
   filename, with a fallback for objects uploaded under a reformatted name by an older tool), so
   a fresh install doesn't risk re-uploading photos that already made it up some other way.
@@ -273,6 +300,82 @@ labels.txt
   registered-people/tag list (currently only a per-machine SQLite table), so this data isn't
   locked to one machine's database. Replaces the old narrow "Import Ratings" feature (removed -
   it only read from one specific external WD14-pipeline `index.db` format).
+
+## Use it from Claude (MCP)
+
+`VrcPhotoManager.exe --mcp` is a small [MCP](https://modelcontextprotocol.io) server that lets
+Claude (or any MCP client) drive the **open** app in plain language: "select all group photos from
+last week", "show me just the selection", "upload them". Changes appear live in the window, with a
+toast for each one. Register it once with Claude Code:
+
+```powershell
+claude mcp add vrc-photo-manager -- "$env:LOCALAPPDATA\VrcPhotoManager\current\VrcPhotoManager.exe" --mcp
+```
+
+(Use your own path if you run a build from source.) The server talks to the running app over a
+local named pipe that only your Windows account can open; it never touches the database itself,
+and does nothing while the app is closed.
+
+Every Claude session starts its own copy of that server (about 40 MB each). To share the open app
+instead, turn on **Settings > General > Advanced > Let Claude connect to this app directly**, click
+**Copy setup command**, save, and run the command once in a terminal (first
+`claude mcp remove --scope user vrc-photo-manager` if you registered the `--mcp` way). The app then answers on
+`http://127.0.0.1:47815/mcp`: from this PC only, only with the secret key in that command, and never
+to a web page. Open the app before you start Claude; if you open it later, reconnect with `/mcp`.
+
+Tools: `get_view`, `find_photos`, `list_options`, `select_photos`, `deselect_all`,
+`set_filters`, `rate_selected`, `never_share_selected`, `upload_selected`, `update_gallery`,
+`credit_photos`, `turn_photos`, `list_spare_copies`.
+
+- A "group photo" is 2 or more **detected faces** (`faces_min: 2`). "People in world" is VRCX's
+  count of everyone in the instance, a separate criterion.
+- Selecting only touches photos the current filters show, so nothing is ever selected but hidden.
+- A filter change that would deselect selected photos is refused unless Claude passes
+  `allow_deselect` (it's told to ask you first).
+- `upload_selected` is two-step: a preview first (how many, which crops, how many replace an
+  existing VRCDN copy, how many are blocked), then the real upload only with `confirm: true`.
+- `update_gallery` publishes the gallery world the way the **Update gallery** button does. Neither asks anything in
+  the window; without `confirm: true` the tool only tells what would change.
+- `rate_selected` and `never_share_selected` also show a preview first. They can hold photos back but
+  never let one out: a safe rating is refused for a photo its rating (or missing rating) blocks.
+- Photos blocked from sharing are never uploaded from Claude either, and no tool can unblock them;
+  that stays in the app, under Review Ratings.
+
+## A gallery world in VRChat
+
+The **Publish** panel has the steps in order, and always says what comes next: choose photos, upload them, update the gallery. The world shows
+the uploaded photos in rooms by year and world. Tick "Update the gallery by itself" to skip the last step.
+
+*Room videos* (off by default) are the fastest way to sharp photos: one short video per room, one photo per frame, on your own
+Cloudflare R2 bucket. In Settings > Upload & Sharing, fill in the account ID, bucket, custom domain and the key of an R2 API token
+(Object Read & Write, that bucket only), then click "Test connection". You also need [ffmpeg](https://ffmpeg.org). Visitors need
+"Allow Untrusted URLs" on in VRChat.
+
+**Turn Upside Down** (right-click a photo) is for a photo that was saved the wrong way up. The file is rewritten without loss, the original goes
+to the Recycle Bin, and a photo that is on VRCDN gets selected so that Upload Selected replaces it there.
+
+**Edit Info…** (right-click a photo) corrects what the gallery says: who took it, the world, the date, and a caption.
+It works on the whole selection too, and never changes your files. With Settings > Upload & Sharing > "Show photographer
+names and captions" on, photos taken by someone else get a credit with that person's display name, from the VRCX data in the photo.
+A photo without that data gets "?", unless it is in one of VRChat's own month folders (`2024-03`) of a local library.
+Tick "Show no credit" to leave the line out.
+
+**Set up dynamic gallery…** is for a world that never needs a new upload for photos: a fixed building whose rooms, photos, names and
+credits all come from what the app publishes. Setting it up creates 324 secret GitHub gists (a gist-scope token in Settings) and saves
+`gallery_building.json` for the world build. Keep that file private: it holds your display name and every address. After one world
+upload, **Update gallery** publishes the current photos; people inside see changes within about 5 minutes, and nothing moves while they are there.
+A new instance gets the newly sorted layout.
+
+With the world's ID in Settings > Upload & Sharing, and the app running on the PC you play on, you can also decide inside VRChat: remove a photo you click, and, with
+"Review new photos in VRChat first" on, approve or reject new ones. The app reads that from VRChat's log. It never deletes a photo for it; right-click >
+**Put back in the gallery** undoes it. Photos that wait for approval are online at a secret address.
+
+**Take out of the gallery** (right-click a photo) stops the world showing it, or the whole selection. **Put back in the gallery** undoes it.
+
+**Clean Up Gallery** suggests photos to take out: the same shot more than once, QR codes, prints, one plain background colour, avatar errors, very dark
+and blurry ones. Click the ones to remove. Nothing is marked beforehand, files on this PC and on VRCDN stay, and **Put back in the gallery** undoes it.
+"Brighten very dark photos" in Settings changes only what the gallery world shows. "Update the gallery by itself" publishes
+a minute after the last upload or removal; with the review on, new photos still wait for your approval.
 
 ## How the VRCDN integration works
 

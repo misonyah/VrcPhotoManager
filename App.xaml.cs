@@ -23,6 +23,16 @@ public partial class App : Application
     [STAThread]
     private static void Main(string[] args)
     {
+        // MCP mode (Mcp/McpServerHost.cs): a separate stdio process that relays tool calls to the
+        // running app over its control pipe. Checked before Velopack, WPF and the single-instance
+        // mutex - it must run alongside the open app, never touch the database, and never apply
+        // an update or write anything to stdout but the protocol itself.
+        if (args.Length > 0 && args[0] == "--mcp")
+        {
+            Mcp.McpServerHost.RunAsync(args[1..]).GetAwaiter().GetResult();
+            return;
+        }
+
         VelopackApp.Build().Run();
         var app = new App();
         app.InitializeComponent();
@@ -78,9 +88,9 @@ public partial class App : Application
 
         if (e.Args.Length == 2 && e.Args[0] == "--test-metadata")
         {
-            var meta = Services.PngMetadataReader.TryReadVrcxMetadata(e.Args[1]);
+            var meta = Services.PngMetadataReader.TryRead(e.Args[1]);
             Console.WriteLine(meta is null
-                ? "No VRCX metadata found."
+                ? "No photo metadata found."
                 : $"Author: {meta.Author?.DisplayName} ({meta.Author?.Id})\n" +
                   $"World: {meta.World?.Name} ({meta.World?.Id})\n" +
                   $"Players: {string.Join(", ", meta.Players?.Select(p => p.DisplayName) ?? [])}");
@@ -127,10 +137,16 @@ public partial class App : Application
             {
                 messages.Add($"{ex.GetType().Name}: {ex.Message}");
             }
+            // Before the main window is up there is nothing to go back to: carrying on would leave a process without a
+            // window that holds the single-instance lock, so the app could not be opened again either.
+            bool starting = MainWindow is not { IsLoaded: true };
+            string advice = args.Exception.GetBaseException() is System.ComponentModel.Win32Exception { NativeErrorCode: 8 or 14 }
+                ? "\n\nWindows has no room for more windows. Close some programs or restart the PC, then try again." : "";
             MessageBox.Show(
-                $"Unexpected error:\n\n{string.Join("\n\n", messages)}",
+                $"{(starting ? "VRC Photo Manager could not start" : "Unexpected error")}:\n\n{string.Join("\n\n", messages)}{advice}",
                 "VRC Photo Manager", MessageBoxButton.OK, MessageBoxImage.Error);
             args.Handled = true;
+            if (starting) Environment.Exit(1);
         };
 
         if (e.Args.Length == 1 && e.Args[0] == "--debug-login")
@@ -142,6 +158,11 @@ public partial class App : Application
             ExitProcess();
         }
 
+        if (e.Args.Length == 1 && e.Args[0] == "--remove-old-gallery-videos")
+        {
+            RunRemoveOldGalleryVideos();
+            ExitProcess();
+        }
         if (e.Args.Length == 1 && e.Args[0] == "--test-library-repo")
         {
             RunLibraryRepoDiagnostic();
@@ -157,6 +178,12 @@ public partial class App : Application
         if (e.Args.Length == 2 && e.Args[0] == "--test-remove-object")
         {
             RunRemoveObjectDiagnostic(e.Args[1]);
+            ExitProcess();
+        }
+
+        if (e.Args.Length == 2 && e.Args[0] == "--remove-objects")
+        {
+            RunRemoveObjects(e.Args[1]);
             ExitProcess();
         }
 
@@ -963,6 +990,46 @@ public partial class App : Application
         }
     }
 
+    /// <summary>Deletes the VRCDN files whose ids are in a text file, one per line, and forgets them as gallery uploads.
+    /// Stops before the first one when a photo uses any of them. Cannot be undone.</summary>
+    private static void RunRemoveObjects(string idFile)
+    {
+        string dbPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "VrcdnManager", "vrcdn_manager.db");
+        var repo = new Data.PhotoRepository(dbPath);
+        var gallery = new Data.GalleryRepository(dbPath);
+        try
+        {
+            var ids = File.ReadAllLines(idFile).Select(l => l.Trim()).Where(l => l.Length > 0).Distinct().ToList();
+            var bad = ids.Where(id => !Guid.TryParse(id, out _)).ToList();
+            var inUse = repo.GetAll().Select(p => p.RemoteId).OfType<string>().ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var used = ids.Where(inUse.Contains).ToList();
+            if (bad.Count > 0 || used.Count > 0)
+            {
+                Console.WriteLine($"Nothing deleted: {bad.Count} lines are no ids, {used.Count} files are in use by a photo.");
+                return;
+            }
+            string? cookie = new Services.CredentialStore(repo).LoadCookie(null);
+            if (cookie is null) { Console.WriteLine("Nothing deleted: not logged in to VRCDN."); return; }
+            var api = new Services.VrcdnApiClient(cookie);
+            Task.Run(async () =>
+            {
+                var there = (await api.ListObjectsAsync()).ToDictionary(o => o.Id, o => o.Size);
+                var rows = gallery.ListAll().ToLookup(u => u.RemoteId);
+                var todo = ids.Where(there.ContainsKey).ToList();
+                Console.WriteLine($"{there.Count} files on VRCDN, {todo.Count} of {ids.Count} to delete, {todo.Sum(id => there[id]) / 1e6:0.0} MB");
+                foreach (string id in todo)
+                {
+                    await api.RemoveObjectAsync(id);
+                    foreach (var row in rows[id]) gallery.Delete(row.Id);
+                    await Task.Delay(300);
+                }
+                var left = (await api.ListObjectsAsync()).Select(o => o.Id).ToHashSet();
+                Console.WriteLine($"{left.Count} files on VRCDN now, {todo.Count(left.Contains)} of the deleted ones still listed");
+            }).GetAwaiter().GetResult();
+        }
+        catch (Exception ex) { Console.WriteLine($"ERROR, stopped: {ex.GetType().Name}: {ex.Message}"); }
+    }
+
     private static void RunClassifierSmokeTest(string imagePath)
     {
         var tagger = Services.WdTaggerService.TryCreate(@"D:\AI-Tools\wd14-tagger\model", out string? error);
@@ -1025,6 +1092,34 @@ public partial class App : Application
             Console.WriteLine($"Resolved: {path}");
             Console.WriteLine($"File exists: {File.Exists(path)}, size: {(File.Exists(path) ? new FileInfo(path).Length : 0)} bytes");
         }).GetAwaiter().GetResult();
+    }
+
+    /// <summary>Deletes the room videos of the removed "Export gallery layout" from the R2 bucket. Cannot be undone.</summary>
+    private static void RunRemoveOldGalleryVideos()
+    {
+        string dbPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "VrcdnManager", "vrcdn_manager.db");
+        var repo = new Data.PhotoRepository(dbPath);
+        var gallery = new Data.GalleryRepository(dbPath);
+        try
+        {
+            using var http = new System.Net.Http.HttpClient();
+            var host = Services.Gallery.VideoSettings.Load(repo).Host(new Services.CredentialStore(repo).LoadR2Key(), http);
+            // The current gallery's videos have numbered names and never a row here.
+            string? current = Services.Gallery.Dynamic.DynamicState.Load(repo)?.VideoPrefix;
+            var old = gallery.ListAll().Where(u => u.Kind == Data.GalleryRepository.KindVideo && u.RemoteUrl.StartsWith(host.BaseUrl + "/", StringComparison.Ordinal)
+                && (current is null || !u.RemoteId.StartsWith(current, StringComparison.Ordinal))).ToList();
+            Console.WriteLine($"{old.Count} old videos, {old.Sum(u => u.SizeBytes) / 1e6:0} MB");
+            Task.Run(async () =>
+            {
+                foreach (var u in old)
+                {
+                    await host.DeleteAsync(u.RemoteId, CancellationToken.None);
+                    gallery.Delete(u.Id);
+                }
+            }).GetAwaiter().GetResult();
+            Console.WriteLine($"{gallery.ListAll().Count} old gallery files left in the list");
+        }
+        catch (Exception ex) { Console.WriteLine($"ERROR, stopped: {ex.GetType().Name}: {ex.Message}"); }
     }
 
     protected override void OnExit(ExitEventArgs e)

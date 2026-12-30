@@ -5,6 +5,8 @@ namespace VrcPhotoManager.Services;
 public static class SettingsKeys
 {
     public const string WdModelDir = "wd14_model_dir";
+    /// <summary>+ library id: the PngMetadataReader.Version that library was last fully scanned with.</summary>
+    public const string MetadataReaderVersionPrefix = "metadata_reader_version_";
     /// <summary>deepghs/ccip_onnx's model folder (two files: model_feat.onnx,
     /// model_metrics.onnx - see CcipEmbeddingService) - replaced the earlier general-purpose
     /// CLIP model for face matching, which was never trained to discriminate between people/
@@ -83,6 +85,10 @@ public static class SettingsKeys
     /// constructor.</summary>
     public const string PlayerFilterCriteria = "player_filter_criteria";
 
+    /// <summary>Photos left out of the Best Photos lists: "u" (not to upload) or "r" (repeat to leave
+    /// on VRCDN) plus the photo id, comma separated.</summary>
+    public const string BestPhotosLeftOut = "best_photos_left_out";
+
     // VRCDN index file (for a Udon world script to randomly pick an uploaded photo - see
     // MainViewModel.GenerateVrcdnIndexAsync) - the base filename (no extension) and format
     // ("csv", "json", or "txt") used the next time the index is generated. IndexFileNameBase
@@ -119,4 +125,39 @@ public static class SettingsKeys
     /// silently recreate a new one, while every photo from the removed library stayed orphaned
     /// on the deleted id.</summary>
     public const string DefaultLibrarySeeded = "default_library_seeded";
+
+    // The gallery (Settings > Upload & Sharing) - see GallerySettings.
+    public const string GalleryMaxPerRoom = "gallery_max_per_room";
+    public const string GalleryRatings = "gallery_ratings";
+    public const string GalleryKnownPhotographersOnly = "gallery_known_photographers_only";
+    /// <summary>The gallery world's wrld_ id: what the user decides there is read from VRChat's log.</summary>
+    public const string GalleryWorldId = "gallery_world_id";
+    public const string GalleryLogPositions = "gallery_log_positions";
+    public const string GalleryReview = "gallery_review_in_vrchat";
+
+    public const string GalleryBrightenDark = "gallery_brighten_dark";
+    public const string GalleryUpdateAfterUploads = "gallery_update_after_uploads";
+
+    /// <summary>Photo ids the user kept in Clean up gallery, comma separated.</summary>
+    public const string GalleryCleanUpKept = "gallery_clean_up_kept";
+    public const string GalleryVideos = "gallery_videos";
+    public const string GalleryVideoCrf = "gallery_video_crf";
+    /// <summary>Path of ffmpeg.exe; empty: the one on PATH.</summary>
+    public const string FfmpegPath = "ffmpeg_path";
+    // The bucket for gallery videos. Its key is a secret, kept by CredentialStore.
+    public const string R2AccountId = "r2_account_id";
+    public const string R2Bucket = "r2_bucket";
+    public const string R2PublicUrl = "r2_public_url";
+    /// <summary>"2.x": photographer names and captions go online. A format number of the export this app once had.</summary>
+    public const string GalleryCredits = "gallery_manifest_format_version";
+    /// <summary>JSON of DynamicState: the dynamic gallery's fixed addresses and what they hold.</summary>
+    public const string GalleryDynamicState = "gallery_dynamic_state";
+    // gallery_people.json (Settings > General > Advanced) - see GalleryPeople. The salt is a secret:
+    // never log it or show it.
+    public const string GalleryPeopleIterations = "gallery_people_iterations";
+    public const string GalleryPeopleSalt = "gallery_people_salt";
+
+    /// <summary>Settings > General > Advanced: serve the Claude tools from the open app - see McpHttpHost.
+    /// Its key is a secret, kept by CredentialStore.</summary>
+    public const string McpHttpEnabled = "mcp_http_enabled";
 }

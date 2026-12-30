@@ -8,11 +8,12 @@ using System.Windows.Input;
 using VrcPhotoManager.Data;
 using VrcPhotoManager.Models;
 using VrcPhotoManager.Services;
+using VrcPhotoManager.Services.Gallery;
 using VrcPhotoManager.Views;
 
 namespace VrcPhotoManager.ViewModels;
 
-public class MainViewModel : INotifyPropertyChanged
+public partial class MainViewModel : INotifyPropertyChanged
 {
     private static readonly string[] ImageExtensions = [".png", ".jpg", ".jpeg", ".webp"];
 
@@ -35,6 +36,7 @@ public class MainViewModel : INotifyPropertyChanged
     private string? _selfUserId;
     private CcipEmbeddingService? _ccipEmbedder;
     private WdTaggerService? _tagger;
+    private readonly BestPhotosRepository _bestPhotos;
     private AvatarTypeService? _avatarClassifier;
     private AvatarBodyDetectionService? _avatarBodyDetector;
     private VrcdnApiClient? _api;
@@ -80,7 +82,7 @@ public class MainViewModel : INotifyPropertyChanged
     public string RatingFilter
     {
         get => _ratingFilter;
-        set { _ratingFilter = value; OnPropertyChanged(); RebuildRows(); }
+        set { _ratingFilter = value; OnPropertyChanged(); OnUserFilterChanged(); }
     }
     public string[] RatingFilterOptions { get; } = ["All", "general", "sensitive", "questionable", "explicit", "(none)"];
 
@@ -93,7 +95,7 @@ public class MainViewModel : INotifyPropertyChanged
         // and that null propagates back through the TwoWay SelectedItem binding into this setter.
         // Without coercion, RebuildRows()'s switch falls into its "_ =>" arm and filters to
         // p.AvatarType == null instead of showing everything.
-        set { _avatarTypeFilter = value ?? "Any"; OnPropertyChanged(); RebuildRows(); }
+        set { _avatarTypeFilter = value ?? "Any"; OnPropertyChanged(); OnUserFilterChanged(); }
     }
 
     /// <summary>Value is what RebuildRows actually matches against p.AvatarType (and what
@@ -126,7 +128,7 @@ public class MainViewModel : INotifyPropertyChanged
         };
         options.AddRange(_repo.GetDistinctAvatarTypes()
             .Select(t => new AvatarTypeOption(t, $"{t} ({counts.GetValueOrDefault(t)})")));
-        AvatarTypeFilterOptions = options;
+        AvatarTypeFilterOptions = WithWornAvatars(options);
     }
 
     /// <summary>Id null = "All Libraries" (no filtering). Computed live from _libraries.GetAll()
@@ -146,16 +148,22 @@ public class MainViewModel : INotifyPropertyChanged
     public long? LibraryFilter
     {
         get => _libraryFilter;
-        set { _libraryFilter = value; OnPropertyChanged(); RebuildRows(); }
+        set { _libraryFilter = value; OnPropertyChanged(); OnUserFilterChanged(); }
     }
 
     private string _statusFilter = "All";
     public string StatusFilter
     {
         get => _statusFilter;
-        set { _statusFilter = value; OnPropertyChanged(); RebuildRows(); }
+        set { _statusFilter = value; OnPropertyChanged(); OnUserFilterChanged(); }
     }
-    public string[] StatusFilterOptions { get; } = ["All", "NotUploaded", "Uploading", "Uploaded", "Failed"];
+    public string[] StatusFilterOptions { get; } = ["All", "NotUploaded", "Uploading", "Uploaded", "Failed", StatusInGallery, StatusNotInGallery, StatusBlocked, StatusBlockedOnline, StatusRemovedInVrChat, StatusUnreadable];
+    private const string StatusBlocked = "Blocked";
+    private const string StatusInGallery = "In the gallery";
+    private const string StatusNotInGallery = "On VRCDN, not in the gallery";
+    private const string StatusRemovedInVrChat = "Removed from the gallery";
+    private const string StatusBlockedOnline = "Blocked, on VRCDN";
+    private const string StatusUnreadable = "Can't be loaded from VRCDN";
 
     /// <summary>The literal value stored in Photo.UploadCropMode for an uploaded-but-uncropped
     /// photo is null - this is the filter-dropdown stand-in for that state, distinct from "Any"
@@ -166,7 +174,7 @@ public class MainViewModel : INotifyPropertyChanged
     public string UploadCropModeFilter
     {
         get => _uploadCropModeFilter;
-        set { _uploadCropModeFilter = value; OnPropertyChanged(); RebuildRows(); }
+        set { _uploadCropModeFilter = value; OnPropertyChanged(); OnUserFilterChanged(); }
     }
 
     private List<string> _uploadCropModeFilterOptions = ["Any", UploadCropModeOriginal];
@@ -207,9 +215,11 @@ public class MainViewModel : INotifyPropertyChanged
     public string FaceCountFilter
     {
         get => _faceCountFilter;
-        set { _faceCountFilter = value; OnPropertyChanged(); RebuildRows(); }
+        set { _faceCountFilter = value; OnPropertyChanged(); OnUserFilterChanged(); }
     }
-    public string[] FaceCountFilterOptions { get; } = ["Any", "0", "1+"];
+    /// <summary>"N+" = at least N detected faces; 2+ and up are how "group photos" are found
+    /// (also by Claude via the MCP server - see MainViewModel.Control).</summary>
+    public string[] FaceCountFilterOptions { get; } = ["Any", "0", "1+", "2+", "3+", "4+", "5+"];
 
     /// <summary>VRCX-recorded world-instance occupancy, not detected-face count. Defaults to
     /// "Any" (no filtering) - a numbered option like "1+ (per VRCX)" is a real filter, not a
@@ -220,7 +230,7 @@ public class MainViewModel : INotifyPropertyChanged
     public string PlayerCountFilter
     {
         get => _playerCountFilter;
-        set { _playerCountFilter = value; OnPropertyChanged(); RebuildRows(); }
+        set { _playerCountFilter = value; OnPropertyChanged(); OnUserFilterChanged(); }
     }
     public string[] PlayerCountFilterOptions { get; } =
         ["Any", "1+ (per VRCX)", "2+ (per VRCX)", "3+ (per VRCX)", "4+ (per VRCX)", "5+ (per VRCX)",
@@ -235,20 +245,40 @@ public class MainViewModel : INotifyPropertyChanged
         get => _minSuggestionConfidence;
         set
         {
+            if (_minSuggestionConfidence == value) return;
             _minSuggestionConfidence = value;
             OnPropertyChanged();
             OnPropertyChanged(nameof(MinSuggestionConfidenceLabel));
-            RebuildRows();
+            OnUserFilterChanged();
         }
     }
-    public string MinSuggestionConfidenceLabel => _minSuggestionConfidence <= 0 ? "Off" : _minSuggestionConfidence.ToString("F2");
+    public string MinSuggestionConfidenceLabel => FormatConfidenceLabel(_minSuggestionConfidence);
+
+    public static string FormatConfidenceLabel(double value) =>
+        value <= 0 ? "Off" : value.ToString("F2", System.Globalization.CultureInfo.InvariantCulture);
 
     /// <summary>Resets every filter (both the main bar's and FilterWindow's, since both bind to
-    /// this same MainViewModel instance) back to "show everything" - each setter already raises
-    /// its own OnPropertyChanged/RebuildRows, so this is just "set them all to their defaults"
-    /// rather than needing its own separate notification/rebuild logic.</summary>
+    /// this same MainViewModel instance) back to "show everything". Assigned through the
+    /// properties so each control updates, but as one change: the deselect guard runs once at
+    /// the end instead of once per filter (it can't actually fire here, since every reset only
+    /// widens - see OnUserFilterChanged).</summary>
     public void ClearFilters()
     {
+        _applyingFilterState = true;
+        try
+        {
+            ResetFiltersToDefaults();
+        }
+        finally
+        {
+            _applyingFilterState = false;
+        }
+        OnUserFilterChanged();
+    }
+
+    private void ResetFiltersToDefaults()
+    {
+        SelectedOnlyFilter = false;
         RatingFilter = "All";
         StatusFilter = "All";
         UploadCropModeFilter = "Any";
@@ -284,7 +314,7 @@ public class MainViewModel : INotifyPropertyChanged
     /// should ever be hidden) - RefreshPlayerFilterOptions sets it false for a VRCX player with
     /// zero confirmed tags, so SearchPlayerFilterOptions can hide them while "Tagged only" is on.
     /// </summary>
-    public record PlayerFilterOption(string? VrcUserId, long? PersonId, string DisplayText, bool HasConfirmedTag = true)
+    public record PlayerFilterOption(string? VrcUserId, long? PersonId, string DisplayText, bool HasConfirmedTag = true, string? Name = null)
     {
         public bool IsManual => PersonId is not null;
     }
@@ -320,9 +350,12 @@ public class MainViewModel : INotifyPropertyChanged
         }
     }
 
-    private PlayerFilterRow NewPlayerFilterRow(PlayerFilterOption option)
+    /// <summary>exclude is applied before Changed is wired up, so building a row (restoring a
+    /// saved or cancelled filter) never re-enters OnPlayerFilterCriteriaChanged halfway through
+    /// filling the list.</summary>
+    private PlayerFilterRow NewPlayerFilterRow(PlayerFilterOption option, bool exclude = false)
     {
-        var row = new PlayerFilterRow(option);
+        var row = new PlayerFilterRow(option) { Exclude = exclude };
         row.Changed += (_, _) => OnPlayerFilterCriteriaChanged();
         return row;
     }
@@ -350,7 +383,7 @@ public class MainViewModel : INotifyPropertyChanged
         EnsurePlayerFilterCriteriaShape();
         OnPropertyChanged(nameof(SelectedPlayerFilter));
         OnPropertyChanged(nameof(CanFilterTaggedOnly));
-        RebuildRows();
+        OnUserFilterChanged();
     }
 
     /// <summary>FilterWindow's per-row remove ("x") button - explicit removal rather than just
@@ -380,7 +413,7 @@ public class MainViewModel : INotifyPropertyChanged
     public bool TaggedOnlyFilter
     {
         get => _taggedOnlyFilter;
-        set { _taggedOnlyFilter = value; OnPropertyChanged(); RebuildRows(); }
+        set { _taggedOnlyFilter = value; OnPropertyChanged(); OnUserFilterChanged(); }
     }
 
     /// <summary>The "Own photos only" checkbox is meaningless (and disabled) if the local
@@ -391,7 +424,188 @@ public class MainViewModel : INotifyPropertyChanged
     public bool OwnPhotosOnlyFilter
     {
         get => _ownPhotosOnlyFilter;
-        set { _ownPhotosOnlyFilter = value; OnPropertyChanged(); RebuildRows(); }
+        set { _ownPhotosOnlyFilter = value; OnPropertyChanged(); OnUserFilterChanged(); }
+    }
+
+    /// <summary>"Selected only": shows the photos that were selected at the last committed
+    /// filter change (_selectedOnlyKeep), plus anything selected since. A photo deselected while
+    /// this is on stays visible (dimmed, see MainWindow.xaml) so a mis-click is easy to undo; it
+    /// drops out at the next filter change, when GuardFilterChange refreshes the keep set - not at
+    /// a sort/resize/background rebuild, which never touch it. Not persisted: selection itself
+    /// isn't kept across restarts, so restoring this would open to an empty grid.</summary>
+    private bool _selectedOnlyFilter;
+    public bool SelectedOnlyFilter
+    {
+        get => _selectedOnlyFilter;
+        set { _selectedOnlyFilter = value; OnPropertyChanged(); OnUserFilterChanged(); }
+    }
+
+    private HashSet<long> _selectedOnlyKeep = [];
+
+    /// <summary>Asked before a user filter change (or disabling a library) deselects selected
+    /// photos it would hide - true = go ahead, false = put the previous filter back. Set by
+    /// MainWindow to a modal dialog. Null means "always go ahead" (the old silent behavior).</summary>
+    public Func<DeselectWarning, bool>? ConfirmDeselectHidden { get; set; }
+
+    /// <summary>The filter state the grid currently reflects - what a cancelled change goes back
+    /// to. Updated only when a change is committed.</summary>
+    private FilterState _committedFilterState = null!;
+
+    /// <summary>False until InitializeAsync has loaded photos and restored the saved filters -
+    /// startup must never ask or toast about photos still marked selected in the database from
+    /// an earlier run.</summary>
+    private bool _filterGuardReady;
+
+    /// <summary>True while several filter properties are being assigned as one change
+    /// (ClearFilters, RestoreFilterState, an MCP set_filters call) - each setter's own
+    /// OnUserFilterChanged then does nothing, and the caller runs the guard once at the end.</summary>
+    private bool _applyingFilterState;
+
+    private FilterState CaptureFilterState() => new(
+        _ratingFilter, _statusFilter, _uploadCropModeFilter, _avatarTypeFilter, _libraryFilter,
+        PlayerFilterCriteria.Where(r => !r.IsEmpty).Select(r => new PlayerCriterion(r.Option, r.Exclude)).ToList(),
+        _taggedOnlyFilter, _ownPhotosOnlyFilter, _faceCountFilter, _playerCountFilter,
+        _minSuggestionConfidence, _selectedOnlyFilter);
+
+    private static readonly string[] FilterPropertyNames =
+    [
+        nameof(RatingFilter), nameof(StatusFilter), nameof(UploadCropModeFilter), nameof(AvatarTypeFilter),
+        nameof(LibraryFilter), nameof(SelectedPlayerFilter), nameof(CanFilterTaggedOnly), nameof(TaggedOnlyFilter),
+        nameof(OwnPhotosOnlyFilter), nameof(FaceCountFilter), nameof(PlayerCountFilter),
+        nameof(MinSuggestionConfidence), nameof(MinSuggestionConfidenceLabel), nameof(SelectedOnlyFilter),
+    ];
+
+    /// <summary>Puts every filter back to state and rebuilds the grid. Writes the backing fields
+    /// directly (the setters would each re-run the guard), then raises PropertyChanged for all of
+    /// them so the controls snap back.</summary>
+    private void RestoreFilterState(FilterState state)
+    {
+        _applyingFilterState = true;
+        try
+        {
+            _ratingFilter = state.Rating;
+            _statusFilter = state.Status;
+            _uploadCropModeFilter = state.UploadCropMode;
+            _avatarTypeFilter = state.AvatarType;
+            _libraryFilter = state.Library;
+            _taggedOnlyFilter = state.TaggedOnly;
+            _ownPhotosOnlyFilter = state.OwnOnly;
+            _faceCountFilter = state.FaceCount;
+            _playerCountFilter = state.PlayerCount;
+            _minSuggestionConfidence = state.MinSuggestionConfidence;
+            _selectedOnlyFilter = state.SelectedOnly;
+            PlayerFilterCriteria.Clear();
+            foreach (var c in state.Players) PlayerFilterCriteria.Add(NewPlayerFilterRow(c.Option, c.Exclude));
+            EnsurePlayerFilterCriteriaShape();
+        }
+        finally
+        {
+            _applyingFilterState = false;
+        }
+        RebuildRows(announceDeselect: false);
+        foreach (string name in FilterPropertyNames) OnPropertyChanged(name);
+    }
+
+    /// <summary>Settings' per-library Enabled checkbox. Disabling a library hides its photos
+    /// unconditionally (GetFilteredSortedPhotos), so it gets the same question as a filter change
+    /// when some of them are selected; false = the user cancelled and nothing changed. Before
+    /// this, the toggle rebuilt via RebuildRowsWithLeadingPadding, which skips the deselect step,
+    /// leaving the library's selected photos selected but hidden.</summary>
+    public bool TrySetLibraryEnabled(long libraryId, bool enabled)
+    {
+        if (!enabled)
+        {
+            int hidden = _allPhotos.Count(p => p.Selected && p.Model.LibraryId == libraryId);
+            if (hidden > 0 && ConfirmDeselectHidden?.Invoke(new DeselectWarning("Turning off this library", hidden, SelectedCount)) == false)
+            {
+                return false;
+            }
+        }
+        _libraries.SetEnabled(libraryId, enabled);
+        RebuildRows(announceDeselect: false);
+        WatchLibraries();
+        RefreshQrCodes();
+        return true;
+    }
+
+    /// <summary>Every filter setter's hook (sort and resize call RebuildRows directly - they
+    /// never change which photos are shown).</summary>
+    private bool _filterQuestionOpen;
+
+    private void OnUserFilterChanged()
+    {
+        // While the deselect question is open (or its Cancel restore is still queued), the
+        // restore puts every filter back anyway.
+        if (_applyingFilterState || _filterQuestionOpen) return;
+        if (!_filterGuardReady)
+        {
+            RebuildRows(announceDeselect: false);
+            return;
+        }
+        GuardFilterChange(ConfirmDeselectHidden, deferRestore: true);
+    }
+
+    /// <summary>Checks the filter values now in place against the selection, and either commits
+    /// them (rebuilding the grid, deselecting what they hide) or, when confirm says no, puts the
+    /// last committed state back. deferRestore runs that restore after the current dispatcher
+    /// work - needed when the change came from a control's own binding update (a ComboBox or the
+    /// player picker), which would otherwise not move back and could be torn down mid-update.
+    /// Returns whether the change was committed and how many selected photos it hid.</summary>
+    private (bool Committed, int Hidden) GuardFilterChange(Func<DeselectWarning, bool>? confirm, bool deferRestore)
+    {
+        var oldKeep = _selectedOnlyKeep;
+        _selectedOnlyKeep = _allPhotos.Where(p => p.Selected).Select(p => p.Model.Id).ToHashSet();
+
+        var filtered = GetFilteredSortedPhotos();
+        var shown = new HashSet<PhotoViewModel>(filtered);
+        int hidden = _allPhotos.Count(p => p.Selected && !shown.Contains(p));
+
+        bool asked = hidden > 0 && confirm is not null;
+        bool accepted = true;
+        if (asked)
+        {
+            // The dialog's message loop keeps running scan/classify continuations and control
+            // requests; with the unconfirmed values already in the filter fields, any rebuild
+            // there would deselect what the user hasn't agreed to yet. _filterQuestionOpen holds
+            // those off (RebuildRows, OnUserFilterChanged, HandleControlAsync) until the answer
+            // is applied - through the deferred restore too, so nothing commits in between.
+            _filterQuestionOpen = true;
+            try
+            {
+                accepted = confirm!(new DeselectWarning("This filter", hidden, SelectedCount));
+            }
+            catch
+            {
+                _filterQuestionOpen = false;
+                throw;
+            }
+        }
+
+        if (!accepted)
+        {
+            _selectedOnlyKeep = oldKeep;
+            var committed = _committedFilterState;
+            if (deferRestore)
+            {
+                Application.Current.Dispatcher.BeginInvoke(() =>
+                {
+                    _filterQuestionOpen = false;
+                    RestoreFilterState(committed);
+                }, System.Windows.Threading.DispatcherPriority.Background);
+            }
+            else
+            {
+                _filterQuestionOpen = false;
+                RestoreFilterState(committed);
+            }
+            return (false, hidden);
+        }
+
+        _filterQuestionOpen = false;
+        _committedFilterState = CaptureFilterState();
+        // After a question, recompute: photos may have been scanned in while it was open.
+        RebuildRows(asked ? null : filtered, announceDeselect: false);
+        return (true, hidden);
     }
 
     private string _statusMessage = "Not logged in. Click Login to start.";
@@ -412,6 +626,27 @@ public class MainViewModel : INotifyPropertyChanged
 
     public void ShowToast(string message) => ToastRequested?.Invoke(message);
 
+    private readonly RescanSuggestion _rescanSuggestion;
+
+    /// <summary>Text of the bar above the photo grid; null hides it.</summary>
+    public string? RescanSuggestionMessage { get; private set; }
+
+    /// <summary>Re-evaluated at startup, when a scan completes, on dismissal, and whenever the
+    /// window is activated - the last so an app left open for days still notices.</summary>
+    public void RefreshRescanSuggestion()
+    {
+        RescanSuggestionMessage = _noScanNeeded ? null : _rescanSuggestion.GetMessage(DateTime.UtcNow);
+        OnPropertyChanged(nameof(RescanSuggestionMessage));
+    }
+
+    private Task DismissRescanSuggestionAsync()
+    {
+        _rescanSuggestion.Dismiss();
+        RefreshRescanSuggestion();
+        return Task.CompletedTask;
+    }
+
+    public ICommand DismissRescanSuggestionCommand { get; }
     public ICommand ScanLibraryCommand { get; }
     public RelayCommand ScanFacesCommand { get; }
     public RelayCommand SuggestFacesCommand { get; }
@@ -431,6 +666,7 @@ public class MainViewModel : INotifyPropertyChanged
     /// RaiseSelectionDependentCommands, the same place Upload/Remove-from-VRCDN's CanExecute
     /// already gets re-evaluated on every selection change.</summary>
     public int SelectedCount => _allPhotos.Count(p => p.Selected);
+    public string DeselectButtonText => SelectedCount == 0 ? "Nothing selected" : $"Deselect {Count(SelectedCount)}";
 
     private Task DeselectAllAsync()
     {
@@ -491,36 +727,49 @@ public class MainViewModel : INotifyPropertyChanged
             _isSessionExpired = value;
             OnPropertyChanged();
             OnPropertyChanged(nameof(LoginTooltip));
+            NotifyPublishPanel();
         }
     }
 
-    /// <summary>VrcdnApiClient throws InvalidOperationException specifically for an expired/
+    /// <summary>VrcdnApiClient throws VrcdnSessionExpiredException specifically for an expired/
     /// invalid session (see PostAsync/GetUsernameAsync) - distinct from network or other
     /// failures, so this is a reliable signal without string-matching the message. Kicks off a
     /// background silent-relogin attempt (fire-and-forget - the operation that hit this has
     /// already failed and reported its own error; this just prepares things for the next one).</summary>
     private void NoteVrcdnException(Exception ex)
     {
-        if (ex is not InvalidOperationException) return;
+        if (ex is not VrcdnSessionExpiredException) return;
         IsSessionExpired = true;
         _ = TrySilentReloginAsync();
     }
 
     private bool _isRelogging;
+    private DateTime _lastReloginUtc;
+    private bool _loginWindowOffered;
 
     /// <summary>Re-runs the login flow with no visible UI - see LoginWindow's "Silent mode" doc
     /// comment. Works as long as WebView2's own persisted Patreon session is still valid, which
     /// usually outlives panel.vrcdn.live's own PHPSESSID by a wide margin. Falls back to just
-    /// leaving IsSessionExpired set (red Login button) when it isn't - an actual interactive
-    /// login is unavoidable at that point.</summary>
+    /// leaving IsSessionExpired set (red Login button) when it isn't. When only the user can get
+    /// further (Patreon wants a sign-in or approval), the login window opens - once per run, so
+    /// closing it isn't answered with another one.</summary>
     private async Task TrySilentReloginAsync()
     {
-        if (_isRelogging) return;
+        // The pause keeps a login that succeeds but is refused again from retrying in a loop.
+        if (_isRelogging || DateTime.UtcNow - _lastReloginUtc < TimeSpan.FromMinutes(2)) return;
         _isRelogging = true;
+        _lastReloginUtc = DateTime.UtcNow;
         try
         {
-            string? cookie = await Views.LoginWindow.TrySilentLoginAsync();
-            if (cookie is null) return;
+            var (cookie, needsUser) = await Views.LoginWindow.TrySilentLoginAsync();
+            if (cookie is null)
+            {
+                if (!needsUser || _loginWindowOffered || _shutdownCts.IsCancellationRequested) return;
+                _loginWindowOffered = true;
+                StatusMessage = "VRCDN needs you to sign in again.";
+                await LoginAsync();
+                return;
+            }
 
             _credentials.SaveCookie(cookie, null);
             _api = new VrcdnApiClient(cookie);
@@ -581,7 +830,7 @@ public class MainViewModel : INotifyPropertyChanged
         "Suggest who's in each untagged face by comparing it to people's confirmed reference photos.\nSuggestions aren't automatic - review and confirm them in Tag Faces.",
         ("DetectFaces", "Detect Faces"));
     public string ClassifyPhotosTooltip => GetActionTooltip("ClassifyPhotos",
-        "Rate any unrated photo using a local WD14 classifier.",
+        "Rate any unrated photo using a local WD14 classifier.\nPhotos that already have a rating keep it, but get the score that Review Ratings sorts by.",
         ("ScanLibrary", "Scan Libraries"));
     public string ClassifyAvatarsTooltip => GetActionTooltip("ClassifyAvatars",
         "Detect the avatar base worn in each unclassified photo using the downloaded avatar classifier model.",
@@ -589,7 +838,7 @@ public class MainViewModel : INotifyPropertyChanged
     public string CropPrintSelectedTooltip => GetActionTooltip("CropPrintBorders",
         "For selected Print-format (2048x1440) photos: crop off the white border and add the 1920x1080 result to your library.\nThe original is left untouched.");
     public string UploadSelectedTooltip => GetActionTooltip("UploadSelected",
-        "Upload all selected photos that aren't already on VRCDN.");
+        "Upload all selected photos that aren't already on VRCDN.\nPhotos marked Never share, rated questionable or explicit, or not rated yet are blocked.");
     public string SyncMetadataTooltip => GetActionTooltip("SyncVrcdnMetadata",
         "Check which photos are already uploaded to VRCDN and fix their status badge.\nFor VRCX metadata (author/world/players), use Scan Libraries instead.");
     public string RemoveFromVrcdnTooltip => GetActionTooltip("RemoveFromVrcdn",
@@ -687,9 +936,11 @@ public class MainViewModel : INotifyPropertyChanged
         _thumbnails = new ThumbnailService();
         _credentials = new CredentialStore(_repo);
         _faces = new FaceRepository(Path.Combine(dataDir, "vrcdn_manager.db"));
+        _bestPhotos = new BestPhotosRepository(Path.Combine(dataDir, "vrcdn_manager.db"));
         _avatarRegions = new AvatarRegionRepository(Path.Combine(dataDir, "vrcdn_manager.db"));
         _avatarCatalog = new AvatarCatalogRepository(Path.Combine(dataDir, "vrcdn_manager.db"));
         _libraries = new LibraryRepository(Path.Combine(dataDir, "vrcdn_manager.db"));
+        SetUpQrCodes(Path.Combine(dataDir, "vrcdn_manager.db"));
         // Shared chokepoint for every consumer that touches a photo's file bytes (thumbnail/
         // preview, Tag Faces, Detect Faces, Classify Ratings/Avatars, crop/print, VRCDN upload) -
         // see PhotoSourceResolver's own doc comment. Built once here (not per-call-site) so a
@@ -704,6 +955,9 @@ public class MainViewModel : INotifyPropertyChanged
         _photoSourceResolver = new PhotoSourceResolver(_repo, _discordCache, discordClient);
 
         ScanLibraryCommand = new RelayCommand(ScanLibraryAsync);
+        _rescanSuggestion = new RescanSuggestion(_repo);
+        DismissRescanSuggestionCommand = new RelayCommand(DismissRescanSuggestionAsync);
+        RefreshRescanSuggestion();
         // Gated on ScanLibrary/DetectFaces having succeeded at least once (not just this
         // session - GetLastActionSuccess is persisted, so a library scanned in an earlier
         // session correctly leaves these enabled on the next launch too), in addition to the
@@ -728,6 +982,7 @@ public class MainViewModel : INotifyPropertyChanged
         DeselectAllCommand = new RelayCommand(DeselectAllAsync, () => _allPhotos.Any(p => p.Selected));
         UpdateVrcdnIndexCommand = new RelayCommand(UpdateVrcdnIndexAsync);
         EnsurePlayerFilterCriteriaShape();
+        _committedFilterState = CaptureFilterState();
 
         _statusMessage = "Loading...";
         _ = InitializeAsync();
@@ -740,6 +995,12 @@ public class MainViewModel : INotifyPropertyChanged
         {
             AddPhoto(new PhotoViewModel(photo, _repo, _libraries));
         }
+        // Reading VRCX's history can take seconds, so the grid only waits for it when the restored
+        // avatar filter needs it.
+        var wornAvatars = RefreshWornAvatarsAsync();
+        if (AvatarFilterNeedsWornAvatars) await wornAvatars;
+        // Before the rows: the filter may be on what hangs in the gallery.
+        await RefreshPublishAsync();
         RebuildRows();
         StatusMessage = $"{_allPhotos.Count} photos loaded.";
         ApplyFaceCounts();
@@ -748,6 +1009,10 @@ public class MainViewModel : INotifyPropertyChanged
         RefreshAvatarTypeFilterOptions();
         RefreshUploadCropModeFilterOptions();
         RestorePlayerFilterCriteria();
+        _committedFilterState = CaptureFilterState();
+        _filterGuardReady = true;
+        // Only now: a control request (MCP) must see loaded photos and restored filters.
+        StartControlServer();
 
         TryAutoLogin();
 
@@ -814,6 +1079,7 @@ public class MainViewModel : INotifyPropertyChanged
             StatusMessage = $"VRCX profile-picture bootstrap unavailable: {profileLookupError}";
         }
         _selfUserId = _profileLookup?.GetSelf()?.UserId;
+        CanOpenBestPhotos = true;
         OnPropertyChanged(nameof(CanFilterOwnPhotosOnly));
 
         var (ccipEmbedder, ccipError) = await Task.Run(() =>
@@ -829,6 +1095,10 @@ public class MainViewModel : INotifyPropertyChanged
         {
             StatusMessage = $"Face-matching unavailable: {ccipError}";
         }
+
+        await LoadQrCodesAsync();
+        _watchReady = true;
+        WatchLibraries();
     }
 
     private long _quotaUsed;
@@ -868,6 +1138,11 @@ public class MainViewModel : INotifyPropertyChanged
             _hasQuota = true;
             _quotaIsEstimate = false;
             OnPropertyChanged(nameof(QuotaDisplay));
+        }
+        catch (VrcdnSessionExpiredException ex)
+        {
+            // The first call after startup is this one, so an expired saved session is renewed now.
+            NoteVrcdnException(ex);
         }
         catch
         {
@@ -934,17 +1209,19 @@ public class MainViewModel : INotifyPropertyChanged
     /// what's actually live (HasPendingCropEdit) - see PhotoViewModel.PrepareForReupload's doc
     /// comment.</summary>
     private bool CanUploadSelected() =>
-        _api is not null && _allPhotos.Any(p => p.Selected && (p.RemoteStatus != RemoteStatus.Uploaded || p.HasPendingCropEdit));
+        !_vrcdnBusy && _api is not null && _allPhotos.Any(p => p.Selected && (p.RemoteStatus != RemoteStatus.Uploaded || p.HasPendingCropEdit));
 
     private bool CanRemoveFromVrcdn() =>
-        _api is not null && _allPhotos.Any(p => p.Selected && p.RemoteStatus == RemoteStatus.Uploaded);
+        !_vrcdnBusy && _api is not null && _allPhotos.Any(p => p.Selected && p.RemoteStatus == RemoteStatus.Uploaded);
 
     /// <summary>Called from MainWindow's Closing handler - lets an in-progress Scan Library
     /// stop starting new file work promptly instead of continuing to churn as the app exits.</summary>
     public void RequestShutdown()
     {
         _shutdownCts.Cancel();
+        _newPhotos?.Dispose();
         _sessionKeepAliveTimer?.Dispose();
+        StopControlServer();
     }
 
     private void RaiseSelectionDependentCommands()
@@ -953,6 +1230,8 @@ public class MainViewModel : INotifyPropertyChanged
         RemoveFromVrcdnCommand.RaiseCanExecuteChanged();
         DeselectAllCommand.RaiseCanExecuteChanged();
         OnPropertyChanged(nameof(SelectedCount));
+        OnPropertyChanged(nameof(DeselectButtonText));
+        NotifyPublishPanel();
     }
 
     /// <summary>Result of the background-thread probe for one file - kept free of any
@@ -970,6 +1249,18 @@ public class MainViewModel : INotifyPropertyChanged
     public Task ScanSingleLibraryAsync(long libraryId) => ScanLibraryAsync(libraryId);
 
     private async Task ScanLibraryAsync(long? onlyLibraryId)
+    {
+        try { await _scanGate.WaitAsync(_shutdownCts.Token); }
+        catch (OperationCanceledException) { return; }
+        int before = _allPhotos.Count;
+        try { await ScanLibrariesAsync(onlyLibraryId); }
+        finally { _scanGate.Release(); }
+        if (_shutdownCts.IsCancellationRequested) return;
+        WatchLibraries(); // a first scan, or a drive that is back
+        _ = CheckNewForQrCodesAsync(_allPhotos.Skip(before).ToList());
+    }
+
+    private async Task ScanLibrariesAsync(long? onlyLibraryId)
     {
         var token = _shutdownCts.Token;
         var allLibraries = _libraries.GetAll();
@@ -1064,7 +1355,8 @@ public class MainViewModel : INotifyPropertyChanged
         RebuildRows();
         ApplyPlayerCounts();
         StatusMessage = $"Scan complete: {totalLocalFiles} photos.";
-        RecordActionSuccess("ScanLibrary", nameof(ScanLibraryTooltip));
+        RecordActionSuccess(RescanSuggestion.ScanActionKey, nameof(ScanLibraryTooltip));
+        RefreshRescanSuggestion();
         // Unlocks the 4 buttons gated on ScanLibrary having run at least once, and refreshes
         // their tooltips so the "Run Scan Library first." note disappears immediately instead
         // of only on the next hover after WPF's own requery happens to fire.
@@ -1105,6 +1397,10 @@ public class MainViewModel : INotifyPropertyChanged
             return 0;
         }
 
+        // Photos scanned by an older reader get one more look for an author (see PngMetadataReader.Version).
+        string readerVersionKey = SettingsKeys.MetadataReaderVersionPrefix + libraryId;
+        bool recheckAuthors = _repo.GetDoubleSetting(readerVersionKey, 1) < PngMetadataReader.Version;
+
         int processed = 0;
         foreach (var chunk in Chunk(files, 25))
         {
@@ -1112,106 +1408,119 @@ public class MainViewModel : INotifyPropertyChanged
 
             foreach (var path in chunk)
             {
-                var info = new FileInfo(path);
-                long id = _repo.UpsertLocalFile(path, info.Length, info.LastWriteTimeUtc.ToOADate(), libraryId);
-
-                var existing = _allPhotos.FirstOrDefault(p => p.Model.LocalPath == path);
-                if (existing is null)
-                {
-                    var model = new Photo { Id = id, LocalPath = path, FileSize = info.Length, Mtime = info.LastWriteTimeUtc.ToOADate(), LibraryId = libraryId };
-                    existing = new PhotoViewModel(model, _repo, _libraries);
-                    AddPhoto(existing);
-                }
-
-                // Re-checks photos that previously found real metadata but predate the
-                // AuthorId/PhotoPlayer columns (a one-time backfill) - skips photos already
-                // confirmed to have none, since re-parsing those files would be pure waste.
-                bool needsMetadataScan = !existing.Model.MetadataScanned
-                    || (existing.Model.AuthorDisplayName is not null && existing.Model.AuthorId is null)
-                    || (existing.Model.WorldName is not null && existing.Model.WorldId is null);
-                bool needsDimensions = existing.Model.Width is null;
-
-                if (needsMetadataScan || needsDimensions)
-                {
-                    ScanProbeResult probe;
-                    try
-                    {
-                        // The actual file I/O and PNG/bitmap parsing runs off the UI thread -
-                        // this is what previously made Scan Library freeze the window, since
-                        // only thumbnail generation was ever backgrounded.
-                        probe = await Task.Run(() =>
-                        {
-                            var meta = needsMetadataScan ? PngMetadataReader.TryReadVrcxMetadata(path) : null;
-                            int? w = null, h = null;
-                            if (needsDimensions)
-                            {
-                                var decoder = System.Windows.Media.Imaging.BitmapDecoder.Create(
-                                    new Uri(path), System.Windows.Media.Imaging.BitmapCreateOptions.DelayCreation,
-                                    System.Windows.Media.Imaging.BitmapCacheOption.None);
-                                w = decoder.Frames[0].PixelWidth;
-                                h = decoder.Frames[0].PixelHeight;
-                            }
-                            return new ScanProbeResult(meta, w, h);
-                        }, token);
-                    }
-                    catch (OperationCanceledException)
-                    {
-                        StatusMessage = "Scan cancelled.";
-                        return processed;
-                    }
-                    catch (Exception ex)
-                    {
-                        StatusMessage = $"Couldn't scan {Path.GetFileName(path)}: {ex.Message}";
-                        probe = new ScanProbeResult(null, null, null);
-                    }
-
-                    if (needsMetadataScan)
-                    {
-                        var meta = probe.Metadata;
-                        var players = meta?.Players?.Select(p => (p.Id, p.DisplayName));
-                        _repo.SetVrcxMetadata(id, meta?.Author?.Id, meta?.Author?.DisplayName, meta?.World?.Name, meta?.World?.Id, players);
-                        existing.Model.MetadataScanned = true;
-                        existing.Model.AuthorId = meta?.Author?.Id;
-                        existing.Model.AuthorDisplayName = meta?.Author?.DisplayName;
-                        existing.Model.WorldName = meta?.World?.Name;
-                        existing.Model.WorldId = meta?.World?.Id;
-                        existing.NotifyMetadataChanged();
-                    }
-
-                    if (needsDimensions && probe.Width is int w2 && probe.Height is int h2)
-                    {
-                        _repo.SetImageDimensions(id, w2, h2);
-                        existing.Model.Width = w2;
-                        existing.Model.Height = h2;
-                    }
-                }
-
-                if (!existing.Model.HasThumbnail)
-                {
-                    try
-                    {
-                        byte[] thumbnail = await _thumbnails.GenerateThumbnailAsync(path, token);
-                        _repo.SetThumbnail(id, thumbnail);
-                        existing.Model.HasThumbnail = true;
-                        existing.NotifyThumbnailReady();
-                    }
-                    catch (OperationCanceledException)
-                    {
-                        StatusMessage = "Scan cancelled.";
-                        return processed;
-                    }
-                    catch (Exception ex)
-                    {
-                        StatusMessage = $"Thumbnail failed for {Path.GetFileName(path)}: {ex.Message}";
-                    }
-                }
+                if (!await ScanFileAsync(libraryId, path, recheckAuthors, token)) return processed;
             }
             processed += chunk.Count;
             StatusMessage = $"Scanning... {processed}/{files.Count}";
             RebuildRows();
         }
 
+        if (recheckAuthors) _repo.SetDoubleSetting(readerVersionKey, PngMetadataReader.Version);
         return files.Count;
+    }
+
+    /// <summary>Adds one file to the library, or completes what is still missing of a known one: metadata, size, thumbnail.
+    /// False when the app is closing.</summary>
+    private async Task<bool> ScanFileAsync(long libraryId, string path, bool recheckAuthors, CancellationToken token)
+    {
+        var info = new FileInfo(path);
+        if (!info.Exists) return true; // deleted since the scan started
+        long id = _repo.UpsertLocalFile(path, info.Length, info.LastWriteTimeUtc.ToOADate(), libraryId);
+
+        var existing = _allPhotos.FirstOrDefault(p => p.Model.LocalPath == path);
+        if (existing is null)
+        {
+            var model = new Photo { Id = id, LocalPath = path, FileSize = info.Length, Mtime = info.LastWriteTimeUtc.ToOADate(), LibraryId = libraryId };
+            existing = new PhotoViewModel(model, _repo, _libraries);
+            AddPhoto(existing);
+        }
+
+        // Re-checks photos that previously found real metadata but predate the
+        // AuthorId/PhotoPlayer columns (a one-time backfill) - skips photos already
+        // confirmed to have none, since re-parsing those files would be pure waste.
+        bool firstMetadataScan = !existing.Model.MetadataScanned;
+        bool needsMetadataScan = firstMetadataScan
+            || (recheckAuthors && existing.Model.AuthorId is null)
+            || (existing.Model.AuthorDisplayName is not null && existing.Model.AuthorId is null)
+            || (existing.Model.WorldName is not null && existing.Model.WorldId is null);
+        bool needsDimensions = existing.Model.Width is null;
+
+        if (needsMetadataScan || needsDimensions)
+        {
+            ScanProbeResult probe;
+            try
+            {
+                // The actual file I/O and PNG/bitmap parsing runs off the UI thread -
+                // this is what previously made Scan Library freeze the window, since
+                // only thumbnail generation was ever backgrounded.
+                probe = await Task.Run(() =>
+                {
+                    var meta = needsMetadataScan ? PngMetadataReader.TryRead(path) : null;
+                    int? w = null, h = null;
+                    if (needsDimensions)
+                    {
+                        var decoder = System.Windows.Media.Imaging.BitmapDecoder.Create(
+                            new Uri(path), System.Windows.Media.Imaging.BitmapCreateOptions.DelayCreation,
+                            System.Windows.Media.Imaging.BitmapCacheOption.None);
+                        w = decoder.Frames[0].PixelWidth;
+                        h = decoder.Frames[0].PixelHeight;
+                    }
+                    return new ScanProbeResult(meta, w, h);
+                }, token);
+            }
+            catch (OperationCanceledException)
+            {
+                StatusMessage = "Scan cancelled.";
+                return false;
+            }
+            catch (Exception ex)
+            {
+                StatusMessage = $"Couldn't scan {Path.GetFileName(path)}: {ex.Message}";
+                probe = new ScanProbeResult(null, null, null);
+            }
+
+            // A repeated scan that finds nothing keeps what is there, like a world name from the gamelog.
+            if (needsMetadataScan && (firstMetadataScan || probe.Metadata is not null))
+            {
+                var meta = probe.Metadata;
+                var players = meta?.Players?.Select(p => (p.Id, p.DisplayName));
+                _repo.SetVrcxMetadata(id, meta?.Author?.Id, meta?.Author?.DisplayName, meta?.World?.Name, meta?.World?.Id, players);
+                existing.Model.MetadataScanned = true;
+                existing.Model.AuthorId = meta?.Author?.Id;
+                existing.Model.AuthorDisplayName = meta?.Author?.DisplayName;
+                if (meta?.World is { } world)
+                    (existing.Model.WorldName, existing.Model.WorldId, existing.Model.WorldNameInferred) = (world.Name, world.Id, false);
+                existing.NotifyMetadataChanged();
+            }
+
+            if (needsDimensions && probe.Width is int w2 && probe.Height is int h2)
+            {
+                _repo.SetImageDimensions(id, w2, h2);
+                existing.Model.Width = w2;
+                existing.Model.Height = h2;
+            }
+        }
+
+        if (!existing.Model.HasThumbnail)
+        {
+            try
+            {
+                byte[] thumbnail = await _thumbnails.GenerateThumbnailAsync(path, token);
+                _repo.SetThumbnail(id, thumbnail);
+                existing.Model.HasThumbnail = true;
+                existing.NotifyThumbnailReady();
+            }
+            catch (OperationCanceledException)
+            {
+                StatusMessage = "Scan cancelled.";
+                return false;
+            }
+            catch (Exception ex)
+            {
+                StatusMessage = $"Thumbnail failed for {Path.GetFileName(path)}: {ex.Message}";
+            }
+        }
+        return true;
     }
 
     /// <summary>A photo is eligible for a batch operation (Detect Faces, Classify Avatars,
@@ -1518,7 +1827,7 @@ public class MainViewModel : INotifyPropertyChanged
         var vrcxPlayers = _repo.GetDistinctPlayers().Select(p =>
             (Name: p.DisplayName, Option: new PlayerFilterOption(p.UserId, null,
                 $"{p.DisplayName} ({taggedCounts.GetValueOrDefault(p.UserId)}/{presentCounts.GetValueOrDefault(p.UserId)})",
-                taggedCounts.GetValueOrDefault(p.UserId) > 0)));
+                taggedCounts.GetValueOrDefault(p.UserId) > 0, p.DisplayName)));
 
         // Manually-created people (typed in the Tag Faces "new person" box, no linked VRC id)
         // never show up in VRCX's own player data - mixed into the same sorted list (not
@@ -1528,7 +1837,7 @@ public class MainViewModel : INotifyPropertyChanged
         // true - a manual person only ever exists because of a confirmed tag in the first place.
         var manualPeople = _faces.GetAllPersons()
             .Where(p => p.VrcUserId is null)
-            .Select(p => (Name: p.Name, Option: new PlayerFilterOption(null, p.Id, $"{p.Name} (manual)", true)));
+            .Select(p => (Name: p.Name, Option: new PlayerFilterOption(null, p.Id, $"{p.Name} (manual)", true, p.Name)));
 
         var options = new List<PlayerFilterOption> { AllPlayersOption };
         options.AddRange(vrcxPlayers.Concat(manualPeople)
@@ -1611,9 +1920,14 @@ public class MainViewModel : INotifyPropertyChanged
     /// (not just from the resulting photo list) - picking one you can already see has zero
     /// confirmed tags would otherwise always show "nothing found" (found via a real report).
     /// </summary>
-    public List<PlayerFilterOption> SearchPlayerFilterOptions(string query)
+    public List<PlayerFilterOption> SearchPlayerFilterOptions(string query) =>
+        SearchPlayerFilterOptions(query, TaggedOnlyFilter);
+
+    /// <summary>taggedOnly decoupled from the checkbox for MCP name resolution, which must find
+    /// a player whatever the UI's Tagged only state is.</summary>
+    private List<PlayerFilterOption> SearchPlayerFilterOptions(string query, bool taggedOnly)
     {
-        var candidates = TaggedOnlyFilter ? PlayerFilterOptions.Where(o => o.HasConfirmedTag).ToList() : PlayerFilterOptions;
+        var candidates = taggedOnly ? PlayerFilterOptions.Where(o => o.HasConfirmedTag).ToList() : PlayerFilterOptions;
         if (string.IsNullOrWhiteSpace(query)) return candidates;
 
         var aliasesByUserId = _faces.GetAllAliasesGroupedByUser();
@@ -1719,7 +2033,7 @@ public class MainViewModel : INotifyPropertyChanged
         if (_tagger is null) { StatusMessage = "WD14 classifier not available."; return; }
 
         var librariesById = GetLibrariesById();
-        var toClassify = _allPhotos.Where(p => p.Rating is null && IsEligibleForBatchOperation(p.Model, librariesById)).ToList();
+        var toClassify = _allPhotos.Where(p => (p.Rating is null || p.Model.UnsafeScore is null) && IsEligibleForBatchOperation(p.Model, librariesById)).ToList();
         if (toClassify.Count == 0) { StatusMessage = "Nothing to classify - every photo already has a rating."; return; }
 
         int done = 0;
@@ -1741,9 +2055,11 @@ public class MainViewModel : INotifyPropertyChanged
             try
             {
                 string localPath = await _photoSourceResolver.ResolveLocalPathAsync(vm.Model);
-                string rating = await Task.Run(() => _tagger.ClassifyRating(localPath));
-                vm.Model.Rating = rating;
-                _repo.SetRating(vm.Model.Id, rating);
+                // A photo that already has a rating keeps it - only its missing score is filled in.
+                var (rating, score) = await Task.Run(() => _tagger.ClassifyRatingScored(localPath));
+                vm.Model.Rating ??= rating;
+                vm.Model.UnsafeScore = score;
+                _repo.SetScannerRating(vm.Model.Id, rating, score);
                 vm.NotifyRatingChanged();
             }
             catch (Exception ex)
@@ -1929,6 +2245,23 @@ public class MainViewModel : INotifyPropertyChanged
         RebuildRows();
     }
 
+    private bool AnyWithoutAddress() => _allPhotos.Any(p => p.RemoteStatus == RemoteStatus.Uploaded && p.Model is { LocalPath: not null, RemoteId: null });
+
+    /// <summary>VRCDN takes a while to process an upload and only then says what its address is. Until the app knows it,
+    /// the photo can't be in a gallery.</summary>
+    private async Task WaitForAddressesAsync(TimeSpan atMost)
+    {
+        string done = StatusMessage;
+        for (var until = DateTime.UtcNow + atMost; AnyWithoutAddress() && DateTime.UtcNow < until;)
+        {
+            StatusMessage = "Waiting until VRCDN has processed the new photos…";
+            await Task.Delay(TimeSpan.FromSeconds(10));
+            await SyncMetadataAsync();
+            done = StatusMessage;
+        }
+        StatusMessage = AnyWithoutAddress() ? "Uploaded, but VRCDN is still processing some photos. Click Sync Metadata later." : done;
+    }
+
     private async Task SyncMetadataAsync()
     {
         if (_api is null) { StatusMessage = "Log in first."; return; }
@@ -1967,25 +2300,99 @@ public class MainViewModel : INotifyPropertyChanged
                 vm.RefreshStatus();
             }
         }
+        await RemoveReplacedCopiesAsync();
+        int lost = await MarkLostUploadsAsync();
 
+        int galleryFiles = remoteObjects.Count(o => PhotoRepository.IsGalleryObject(o.Original));
+        int photoObjects = remoteObjects.Count - galleryFiles;
+        string galleryNote = galleryFiles > 0 ? $" ({galleryFiles} gallery files listed under Gallery uploads)" : "";
         StatusMessage = unresolved.Count == 0
-            ? $"Sync complete: {remoteObjects.Count} remote objects matched."
-            : $"Sync complete: {remoteObjects.Count - unresolved.Count} matched, {unresolved.Count} remote objects had no local match.";
+            ? $"Sync complete: {photoObjects} remote objects matched{galleryNote}."
+            : $"Sync complete: {photoObjects - unresolved.Count} matched, {unresolved.Count} remote objects had no local match{galleryNote}.";
+        if (lost > 0) StatusMessage += $" {lost} uploaded photo{(lost == 1 ? "" : "s")} could not be found on VRCDN: marked Failed. Check the files there before uploading again.";
         RecordActionSuccess("SyncVrcdnMetadata", nameof(SyncMetadataTooltip));
     }
 
-    private async Task UploadSelectedAsync()
+    /// <summary>A photo uploaded again leaves its old copy on VRCDN. That goes only once the new one has an address:
+    /// until then the gallery shows the old copy, and an upload the app cannot find must not cost it.</summary>
+    private async Task RemoveReplacedCopiesAsync()
     {
-        if (_api is null) { StatusMessage = "Log in first."; return; }
+        foreach (var vm in _allPhotos.Where(p => p.Model is { RemoteStatus: RemoteStatus.Uploaded, RemoteId: not null, PendingRemovalRemoteId: not null }).ToList())
+        {
+            try
+            {
+                if (vm.Model.PendingRemovalRemoteId != vm.Model.RemoteId) await _api!.RemoveObjectAsync(vm.Model.PendingRemovalRemoteId!);
+                vm.Model.PendingRemovalRemoteId = null;
+                _repo.SetPendingRemovalRemoteId(vm.Model.Id, null);
+            }
+            catch (Exception ex) { NoteVrcdnException(ex); return; }   // the next sync tries again
+        }
+    }
+
+    private async Task<int> MarkLostUploadsAsync()
+    {
+        if (!AnyWithoutAddress()) return 0;
+        List<ActiveJob> jobs;
+        try { jobs = await _api!.ListActiveJobsAsync(); }
+        catch (Exception ex) { NoteVrcdnException(ex); return 0; }
+        var lost = LostUploads.Find(_allPhotos.Select(p => p.Model), jobs, DateTime.UtcNow).Select(p => p.Id).ToHashSet();
+        foreach (var vm in _allPhotos.Where(p => lost.Contains(p.Model.Id)))
+        {
+            vm.Model.RemoteStatus = RemoteStatus.Failed;
+            _repo.UpdateRemoteStatus(vm.Model.Id, RemoteStatus.Failed);
+            vm.RefreshStatus();
+        }
+        return lost.Count;
+    }
+
+    /// <summary>The Upload Selected button. MCP's upload_selected calls RunUploadSelectedAsync
+    /// directly for the result; both go through the same _vrcdnBusy gate.</summary>
+    private Task UploadSelectedAsync() => RunUploadSelectedAsync();
+
+    /// <summary>Set while an upload or a Remove from VRCDN is running, from the button or from
+    /// Claude - one at a time, since both rewrite the same photos' remote state and the VRCDN
+    /// object list.</summary>
+    private bool _vrcdnBusy;
+
+    public async Task<UploadResult> RunUploadSelectedAsync()
+    {
+        if (_vrcdnBusy) return UploadResult.Refused("An upload or VRCDN removal is already running.");
+        _vrcdnBusy = true;
+        RaiseSelectionDependentCommands();
+        try
+        {
+            var result = await UploadSelectedCoreAsync();
+            if (result.Uploaded > 0) { UpdateGalleryAfterUpload(); await RefreshPublishAsync(); }
+            return result;
+        }
+        finally
+        {
+            _vrcdnBusy = false;
+            RaiseSelectionDependentCommands();
+        }
+    }
+
+    private async Task<UploadResult> UploadSelectedCoreAsync()
+    {
+        if (_api is null) { StatusMessage = "Log in first."; return UploadResult.Refused("Not logged in to VRCDN."); }
 
         // Selected+Uploaded photos whose crop has diverged from what's live (HasPendingCropEdit)
         // are eligible too - PrepareForReupload below reverts them to NotUploaded right before
         // this loop processes them, same as any other not-yet-uploaded photo.
         var toUpload = _allPhotos.Where(p => p.Selected && (p.RemoteStatus != RemoteStatus.Uploaded || p.HasPendingCropEdit)).ToList();
-        if (toUpload.Count == 0) { StatusMessage = "Nothing selected to upload."; return; }
-        foreach (var pending in toUpload.Where(p => p.RemoteStatus == RemoteStatus.Uploaded && p.HasPendingCropEdit))
+        if (toUpload.Count == 0) { StatusMessage = "Nothing selected to upload."; return UploadResult.Refused("Nothing selected needs uploading."); }
+
+        // Blocked photos stay selected and are named, so nothing is silently left out.
+        var blocked = toUpload.Where(p => p.BlockReason is not null).ToList();
+        var blockedReasons = blocked.Select(p => $"{p.FileName}: {p.BlockReason}").ToList();
+        string blockedNote = blocked.Count == 0 ? ""
+            : $" {blocked.Count} blocked and not uploaded (e.g. {blockedReasons[0]}). Use Review Ratings to decide.";
+        toUpload = toUpload.Except(blocked).ToList();
+        if (toUpload.Count == 0)
         {
-            pending.PrepareForReupload();
+            StatusMessage = $"Nothing uploaded.{blockedNote}";
+            ShowToast(StatusMessage);
+            return new UploadResult(0, 0, 0, [], blockedReasons);
         }
 
         // No batch-wide crop dropdown anymore - each photo uploads at its original resolution
@@ -2016,8 +2423,18 @@ public class MainViewModel : INotifyPropertyChanged
         await RefreshQuotaAsync();
 
         int done = 0;
+        int uploaded = 0;
+        var failures = new List<string>();
         foreach (var vm in toUpload)
         {
+            // Asked again right before sending: the user may have marked it while the batch ran.
+            if (vm.BlockReason is string blockReason)
+            {
+                blockedReasons.Add($"{vm.FileName}: {blockReason}");
+                continue;
+            }
+            if (vm.RemoteStatus == RemoteStatus.Uploaded) vm.PrepareForReupload();
+
             vm.Model.RemoteStatus = RemoteStatus.Uploading;
             vm.RefreshStatus();
             _repo.UpdateRemoteStatus(vm.Model.Id, RemoteStatus.Uploading);
@@ -2059,6 +2476,9 @@ public class MainViewModel : INotifyPropertyChanged
                 _repo.UpdateRemoteStatus(vm.Model.Id, RemoteStatus.Uploaded, uploadedAt: vm.Model.UploadedAt);
                 _repo.SetUploadCropMode(vm.Model.Id, photoCropLabel);
                 _repo.SetUploadedFormat(vm.Model.Id, uploadFormat);
+                vm.Model.UploadedWidth = width;
+                vm.Model.UploadedHeight = height;
+                _repo.SetUploadedSize(vm.Model.Id, width, height);
                 _repo.SetUploadedOffset(vm.Model.Id, vm.Model.CropOffsetX, vm.Model.CropOffsetY);
 
                 // UploadBytesAsync only returns a job id, not the object's final id/URL - VRCDN
@@ -2075,26 +2495,6 @@ public class MainViewModel : INotifyPropertyChanged
                 _repo.SyncRemoteMatches(remoteObjects.Select(o => (o.Original, o.Id, o.Extension, o.Size)), username);
                 (vm.Model.RemoteUrl, vm.Model.RemoteId) = _repo.GetRemoteInfo(vm.Model.Id);
 
-                // A previous crop of this same photo left an old VRCDN object behind (see
-                // PhotoViewModel.PrepareForReupload) - now that the replacement has actually
-                // uploaded successfully, delete it so re-cropping/re-uploading really does
-                // replace the old copy instead of leaving an orphaned, quota-consuming
-                // duplicate. Best-effort: a removal failure just leaves PendingRemovalRemoteId
-                // set for a future attempt, rather than failing this otherwise-successful upload.
-                if (vm.Model.PendingRemovalRemoteId is string oldRemoteId)
-                {
-                    try
-                    {
-                        await _api.RemoveObjectAsync(oldRemoteId);
-                        vm.Model.PendingRemovalRemoteId = null;
-                        _repo.SetPendingRemovalRemoteId(vm.Model.Id, null);
-                    }
-                    catch (Exception ex)
-                    {
-                        StatusMessage = $"Uploaded {vm.FileName}, but couldn't remove its old VRCDN copy: {ex.Message}";
-                    }
-                }
-
                 // CropOffsetX/Y and CropRatioOverride are deliberately NOT reset here - they now
                 // double as the record of what this upload actually used, so the preview overlay
                 // (see CropOverlayRatioResolver) can keep showing the real, actually-live crop
@@ -2107,6 +2507,7 @@ public class MainViewModel : INotifyPropertyChanged
                 // leave failed uploads selected, so they're easy to spot and retry.
                 vm.Selected = false;
                 _repo.SetSelected(vm.Model.Id, false);
+                uploaded++;
             }
             catch (Exception ex)
             {
@@ -2114,6 +2515,7 @@ public class MainViewModel : INotifyPropertyChanged
                 _repo.UpdateRemoteStatus(vm.Model.Id, RemoteStatus.Failed);
                 NoteVrcdnException(ex);
                 StatusMessage = $"Failed to upload {vm.FileName}: {ex.Message}";
+                failures.Add($"{vm.FileName}: {ex.Message}");
             }
             vm.RefreshStatus();
 
@@ -2122,7 +2524,7 @@ public class MainViewModel : INotifyPropertyChanged
             await Task.Delay(300);
         }
 
-        StatusMessage = $"Upload complete: {done}/{toUpload.Count} processed.";
+        StatusMessage = $"Upload complete: {done}/{toUpload.Count} processed.{blockedNote}";
         RecordActionSuccess("UploadSelected", nameof(UploadSelectedTooltip));
         RaiseSelectionDependentCommands();
         RefreshUploadCropModeFilterOptions();
@@ -2130,6 +2532,8 @@ public class MainViewModel : INotifyPropertyChanged
         // Fallback safety net for anything the per-photo lookup above missed (VRCDN still
         // processing at the time), not the primary resolution path anymore.
         await SyncMetadataAsync();
+        await WaitForAddressesAsync(TimeSpan.FromSeconds(90));
+        return new UploadResult(toUpload.Count, uploaded, failures.Count, failures, blockedReasons);
     }
 
     /// <summary>
@@ -2139,6 +2543,22 @@ public class MainViewModel : INotifyPropertyChanged
     /// to be re-uploaded to get a working URL again - so it's confirmed before running.
     /// </summary>
     private async Task RemoveFromVrcdnAsync()
+    {
+        if (_vrcdnBusy) { StatusMessage = "An upload or VRCDN removal is already running."; return; }
+        _vrcdnBusy = true;
+        RaiseSelectionDependentCommands();
+        try
+        {
+            await RemoveFromVrcdnCoreAsync();
+        }
+        finally
+        {
+            _vrcdnBusy = false;
+            RaiseSelectionDependentCommands();
+        }
+    }
+
+    private async Task RemoveFromVrcdnCoreAsync()
     {
         if (_api is null) { StatusMessage = "Log in first."; return; }
 
@@ -2195,6 +2615,8 @@ public class MainViewModel : INotifyPropertyChanged
             // happened to trigger a rebuild, and a crop-mode option nothing uses anymore lingered
             // in the "Uploaded as" dropdown.
             RefreshUploadCropModeFilterOptions();
+            UpdateGalleryAfterUpload();
+            await RefreshPublishAsync();
             RebuildRows();
         }
         RaiseSelectionDependentCommands();
@@ -2297,10 +2719,37 @@ public class MainViewModel : INotifyPropertyChanged
         }
     }
 
-    private void RebuildRows()
+    /// <summary>Photos worth a sharing decision, most urgent first (see SharePolicy.ReviewOrder).</summary>
+    public IReadOnlyList<PhotoViewModel> GetReviewQueue()
     {
+        var libraries = GetLibrariesById();
+        var byModel = _allPhotos.Where(p => IsEligibleForBatchOperation(p.Model, libraries)).ToDictionary(p => p.Model);
+        return SharePolicy.ReviewOrder(byModel.Keys).Select(m => byModel[m]).ToList();
+    }
+
+    public void RefreshAfterReview()
+    {
+        // Only a filter on blocked photos can show something else after a review.
+        if (StatusFilter is StatusBlocked or StatusBlockedOnline) RebuildRows();
+    }
+
+    private bool _galleryExportRunning;
+
+
+    /// <summary>filtered can be passed in when the caller just computed it (GuardFilterChange),
+    /// to skip a second pass. announceDeselect: a rebuild that isn't a user filter change (scan,
+    /// classify, upload, face detection - anything that changes the photos' own data) can still
+    /// drop selected photos out of the current filter; those are deselected silently as before,
+    /// but now with a toast, since no dialog should interrupt background work. Returns how many
+    /// were deselected.</summary>
+    private int RebuildRows(List<PhotoViewModel>? filtered = null, bool announceDeselect = true)
+    {
+        // The filter fields hold values the user hasn't confirmed yet; GuardFilterChange rebuilds
+        // once the answer is in (commit or restore), which picks up whatever changed meanwhile.
+        if (_filterQuestionOpen) return 0;
         int columns = Math.Max(1, (int)(_gridWidth / (_thumbnailSize + RowMargin)));
-        var filtered = GetFilteredSortedPhotos();
+        filtered ??= GetFilteredSortedPhotos();
+        int deselected = 0;
 
         Application.Current.Dispatcher.Invoke(() =>
         {
@@ -2317,6 +2766,7 @@ public class MainViewModel : INotifyPropertyChanged
                 {
                     p.Selected = false;
                     _repo.SetSelected(p.Model.Id, false);
+                    deselected++;
                 }
             }
 
@@ -2326,7 +2776,13 @@ public class MainViewModel : INotifyPropertyChanged
                 Rows.Add(new PhotoRow(chunk));
             }
             RowsRebuilt?.Invoke(this, EventArgs.Empty);
+
+            if (deselected > 0 && announceDeselect && _filterGuardReady)
+            {
+                ShowToast($"{deselected} selected photo(s) no longer match the filter and were deselected.");
+            }
         });
+        return deselected;
     }
 
     /// <summary>Raised at the end of RebuildRows (not RebuildRowsWithLeadingPadding - that one's
@@ -2389,7 +2845,16 @@ public class MainViewModel : INotifyPropertyChanged
         }
         if (StatusFilter != "All")
         {
-            filtered = filtered.Where(p => p.RemoteStatus.ToString() == StatusFilter);
+            filtered = StatusFilter switch
+            {
+                StatusBlocked => filtered.Where(p => p.BlockReason is not null),
+                StatusInGallery => filtered.Where(p => p.IsInGallery),
+                StatusNotInGallery => filtered.Where(p => p.RemoteStatus == RemoteStatus.Uploaded && !p.IsInGallery),
+                StatusUnreadable => filtered.Where(p => p.Model.RemoteId is { } id && _galleryChanges?.IsUnreadable(id) == true),
+                StatusRemovedInVrChat => filtered.Where(p => p.OutOfGalleryText is not null),
+                StatusBlockedOnline => filtered.Where(p => p.BlockReason is not null && p.RemoteStatus == RemoteStatus.Uploaded),
+                _ => filtered.Where(p => p.RemoteStatus.ToString() == StatusFilter),
+            };
         }
         if (UploadCropModeFilter != "Any")
         {
@@ -2403,7 +2868,7 @@ public class MainViewModel : INotifyPropertyChanged
             {
                 "Unclassified" => filtered.Where(p => p.Model.AvatarTypeConfidence is null),
                 "No confident match" => filtered.Where(p => p.Model.AvatarTypeConfidence is not null && p.AvatarType is null),
-                _ => filtered.Where(p => p.AvatarType == AvatarTypeFilter),
+                _ => filtered.Where(p => p.AvatarType == AvatarTypeFilter || p.WornAvatars.Any(w => w.Is(AvatarTypeFilter))),
             };
         }
         if (OwnPhotosOnlyFilter && _selfUserId is not null)
@@ -2413,6 +2878,10 @@ public class MainViewModel : INotifyPropertyChanged
         if (LibraryFilter is long libraryFilterId)
         {
             filtered = filtered.Where(p => p.Model.LibraryId == libraryFilterId);
+        }
+        if (SelectedOnlyFilter)
+        {
+            filtered = filtered.Where(p => p.Selected || _selectedOnlyKeep.Contains(p.Model.Id));
         }
         // Every non-empty row narrows further: an Include row intersects (the photo must have
         // THIS player too, on top of whatever earlier rows already required), an Exclude row
@@ -2426,7 +2895,7 @@ public class MainViewModel : INotifyPropertyChanged
                 // set below, since a confirmed face tag can exist on a photo VRCX never matched a
                 // player to at all (e.g. a manually-drawn box, or metadata scanning missed them).
                 // Requiring both would silently hide correctly-tagged photos (found via a real
-                // report: Sayakiss tagged on a photo with zero photo_players rows).
+                // report: a person tagged on a photo with zero photo_players rows).
                 var photoIds = TaggedOnlyFilter
                     ? _faces.GetTaggedPhotoIdsForUser(userId)
                     : _repo.GetPhotoIdsForUser(userId);
@@ -2444,12 +2913,14 @@ public class MainViewModel : INotifyPropertyChanged
                     : filtered.Where(p => taggedPhotoIds.Contains(p.Model.Id));
             }
         }
-        filtered = FaceCountFilter switch
+        if (FaceCountFilter == "0")
         {
-            "0" => filtered.Where(p => p.DetectedFaceCount == 0),
-            "1+" => filtered.Where(p => p.DetectedFaceCount >= 1),
-            _ => filtered,
-        };
+            filtered = filtered.Where(p => p.DetectedFaceCount == 0);
+        }
+        else if (FaceCountFilter.EndsWith('+') && int.TryParse(FaceCountFilter[..^1], out int minFaces))
+        {
+            filtered = filtered.Where(p => p.DetectedFaceCount >= minFaces);
+        }
         if (PlayerCountFilter != "Any")
         {
             int minWorldPlayers = int.Parse(PlayerCountFilter.Split('+')[0]);

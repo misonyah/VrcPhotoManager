@@ -20,6 +20,7 @@
         <views:CropOverlayMarginConverter x:Key="CropOverlayMarginConverter" />
         <views:PendingCropLabelVisibilityConverter x:Key="PendingCropLabelVisibilityConverter" />
         <views:EffectiveCropLabelConverter x:Key="EffectiveCropLabelConverter" />
+        <views:ConfidenceLabelConverter x:Key="ConfidenceLabelConverter" />
         <BooleanToVisibilityConverter x:Key="BoolToVisibilityConverter" />
         <!-- The always-1px frame drawn around the actual photo cell (fixed Width/Height below) -
              constant regardless of selection, so the inner content area (and the crop-line
@@ -49,6 +50,16 @@
             <EventSetter Event="MouseEnter" Handler="PhotoItem_MouseEnter" />
             <EventSetter Event="MouseLeave" Handler="PhotoItem_MouseLeave" />
             <Style.Triggers>
+                <!-- "Selected only" keeps a just-deselected photo on screen until the next filter
+                     change (see MainViewModel.SelectedOnlyFilter) - dimmed, so it reads as "no
+                     longer picked" while staying one click away from being picked again. -->
+                <MultiDataTrigger>
+                    <MultiDataTrigger.Conditions>
+                        <Condition Binding="{Binding Selected}" Value="False" />
+                        <Condition Binding="{Binding DataContext.SelectedOnlyFilter, RelativeSource={RelativeSource AncestorType=Window}}" Value="True" />
+                    </MultiDataTrigger.Conditions>
+                    <Setter Property="Opacity" Value="0.45" />
+                </MultiDataTrigger>
                 <DataTrigger Binding="{Binding Selected}" Value="True">
                     <Setter Property="BorderThickness" Value="3" />
                     <Setter Property="Margin" Value="1" />
@@ -91,18 +102,32 @@
                     <!-- ContextMenu is a separate visual tree root, so DataContext doesn't
                          flow to it automatically - this is the standard WPF idiom to recover it. -->
                     <ContextMenu DataContext="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource Self}}">
-                        <MenuItem Header="Set Rating">
+                        <MenuItem Header="Edit Info…" Click="EditInfo_Click" />
+                        <MenuItem Header="Tag Faces…" Click="TagFaces_Click" />
+                        <MenuItem Header="View Metadata…" Click="ViewMetadata_Click" />
+                        <MenuItem Header="Copy VRCDN URL" Click="CopyVrcdnUrl_Click"
+                                  Visibility="{Binding RemoteUrl, Converter={StaticResource NullToVisibilityConverter}}" />
+                        <Separator />
+                        <MenuItem Header="Rating and Sharing">
                             <MenuItem Header="General" Command="{Binding SetRatingCommand}" CommandParameter="general" />
                             <MenuItem Header="Sensitive" Command="{Binding SetRatingCommand}" CommandParameter="sensitive" />
                             <MenuItem Header="Questionable" Command="{Binding SetRatingCommand}" CommandParameter="questionable" />
                             <MenuItem Header="Explicit" Command="{Binding SetRatingCommand}" CommandParameter="explicit" />
+                            <MenuItem Header="Clear rating" Command="{Binding SetRatingCommand}" CommandParameter="{x:Null}" />
                             <Separator />
-                            <MenuItem Header="Clear (unclassified)" Command="{Binding SetRatingCommand}" CommandParameter="{x:Null}" />
+                            <MenuItem Header="OK to share" Command="{Binding SetShareDecisionCommand}" CommandParameter="ok" IsChecked="{Binding IsOkToShare, Mode=OneWay}" />
+                            <MenuItem Header="Never share" Command="{Binding SetShareDecisionCommand}" CommandParameter="never" IsChecked="{Binding IsNeverShare, Mode=OneWay}" />
+                            <MenuItem Header="Share by rating" Command="{Binding SetShareDecisionCommand}" CommandParameter="{x:Null}" />
                         </MenuItem>
-                        <MenuItem Header="View Metadata..." Click="ViewMetadata_Click" />
-                        <MenuItem Header="Tag Faces..." Click="TagFaces_Click" />
-                        <MenuItem Header="Copy VRCDN URL" Click="CopyVrcdnUrl_Click"
-                                  IsEnabled="{Binding RemoteUrl, Converter={StaticResource StringNotEmptyToBoolConverter}}" />
+                        <MenuItem Header="Take out of the gallery" Click="TakeOutOfGallery_Click"
+                                  ToolTip="The gallery world stops showing it. The file stays on this PC and on VRCDN. Works on the whole selection."
+                                  Visibility="{Binding CanTakeOutOfGallery, Converter={StaticResource BoolToVisibilityConverter}}" />
+                        <MenuItem Header="Put back in the gallery" Command="{Binding PutBackInGalleryCommand}" ToolTip="{Binding OutOfGalleryText}"
+                                  Visibility="{Binding OutOfGalleryText, Converter={StaticResource NullToVisibilityConverter}}" />
+                        <Separator />
+                        <MenuItem Header="Turn Upside Down" Click="TurnPhotos_Click"
+                                  ToolTip="For a photo that was saved the wrong way up. The original goes to the Recycle Bin." />
+                        <MenuItem Header="Delete…" Click="DeletePhotos_Click" />
                     </ContextMenu>
                 </Border.ContextMenu>
                 <Border Style="{StaticResource PhotoItemStyle}"
@@ -165,6 +190,17 @@
                             BorderBrush="White" BorderThickness="1"
                             Background="{Binding Rating, Converter={StaticResource RatingToBrushConverter}}"
                             ToolTip="{Binding Rating}" />
+                    <!-- The user's own sharing decision, beside the rating dot it overrides. -->
+                    <Border HorizontalAlignment="Right" VerticalAlignment="Top" Margin="4,4,22,4" Width="14" Height="14"
+                            CornerRadius="7" BorderBrush="White" BorderThickness="1" Background="Crimson" ToolTip="Never share"
+                            Visibility="{Binding IsNeverShare, Converter={StaticResource BoolToVisibilityConverter}}">
+                        <Path Data="M1,1 L6,6 M6,1 L1,6" Stroke="White" StrokeThickness="1.5" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    </Border>
+                    <Border HorizontalAlignment="Right" VerticalAlignment="Top" Margin="4,4,22,4" Width="14" Height="14"
+                            CornerRadius="7" BorderBrush="White" BorderThickness="1" Background="SeaGreen" ToolTip="OK to share"
+                            Visibility="{Binding IsOkToShare, Converter={StaticResource BoolToVisibilityConverter}}">
+                        <Path Data="M0,3 L3,6 L7,0" Stroke="White" StrokeThickness="1.5" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    </Border>
                     <!-- Which Discord server this photo came from - null (no badge) for every
                          local-folder photo, or a Discord library whose guild has no custom icon.
                          Offset up from the plain Margin="4" corner (same trick AvatarType's label
@@ -198,9 +234,15 @@
                                 ToolTip="{Binding UploadCropMode}">
                             <TextBlock Text="{Binding UploadCropModeShort}" FontSize="10" Foreground="White" />
                         </Border>
+                        <Path Width="14" Height="14" Stretch="Uniform" Fill="Orange" Margin="0,0,4,0" VerticalAlignment="Center"
+                              Data="F0 M2,4 L22,4 22,20 2,20 Z M4,6 L4,18 20,18 20,6 Z M6,16 L10,11 13,14.5 15,12.5 18,16 Z" ToolTip="In the gallery"
+                              Visibility="{Binding IsInGallery, Converter={StaticResource BoolToVisibilityConverter}}" />
+                        <TextBlock Text="&#xE8BB;" FontFamily="Segoe MDL2 Assets" FontSize="12" Foreground="Orange" Margin="0,0,4,0" VerticalAlignment="Center"
+                                   ToolTip="{Binding OutOfGalleryText}"
+                                   Visibility="{Binding OutOfGalleryText, Converter={StaticResource NullToVisibilityConverter}}" />
                         <Path Width="18" Height="18" Stretch="Uniform" Cursor="Hand"
                               Data="M19.35 10.04C18.67 6.59 15.64 4 12 4 9.11 4 6.6 5.64 5.35 8.04 2.34 8.36 0 10.91 0 14c0 3.31 2.69 6 6 6h13c2.76 0 5-2.24 5-5 0-2.64-2.05-4.78-4.65-4.96z"
-                              ToolTip="Uploaded to VRCDN - click to copy the URL"
+                              ToolTip="{Binding CloudTip}"
                               MouseLeftButtonUp="CloudIcon_MouseLeftButtonUp">
                             <Path.Style>
                                 <Style TargetType="Path">
@@ -264,9 +306,9 @@
                     <Border HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="4,4,4,20"
                             Padding="4,1" CornerRadius="3" Background="#CC1B3A5E"
                             MaxWidth="{Binding DataContext.ThumbnailSize, RelativeSource={RelativeSource AncestorType=Window}}"
-                            ToolTip="{Binding AvatarType}"
-                            Visibility="{Binding AvatarType, Converter={StaticResource NullToVisibilityConverter}}">
-                        <TextBlock Text="{Binding AvatarType}" FontSize="10" Foreground="White" TextTrimming="CharacterEllipsis" />
+                            ToolTip="{Binding AvatarTooltip}"
+                            Visibility="{Binding AvatarLabel, Converter={StaticResource NullToVisibilityConverter}}">
+                        <TextBlock Text="{Binding AvatarLabel}" FontSize="10" Foreground="White" TextTrimming="CharacterEllipsis" />
                     </Border>
                     <!-- People icon: VRCX embedded author/world/player metadata for this photo.
                          Single color for now - a second color tier for "everyone in the photo
@@ -295,8 +337,10 @@
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
-        <!-- Filters -->
-        <StackPanel Grid.Row="0" Orientation="Horizontal" Margin="8" VerticalAlignment="Center">
+        <!-- Filters. Wraps onto a second line when the window is too narrow, rather than pushing
+             the last filters off its right edge; the ones likely to wrap are grouped so a label
+             never ends up on a different line than its control. -->
+        <WrapPanel Grid.Row="0" Margin="8" VerticalAlignment="Center">
             <TextBlock Text="Rating:" VerticalAlignment="Center" Margin="0,0,4,0"
                        ToolTip="Filter by the content rating you've assigned this photo.&#10;'(none)' means it hasn't been rated yet - Classify Ratings can suggest one." />
             <ComboBox ItemsSource="{Binding RatingFilterOptions}" SelectedItem="{Binding RatingFilter}" Width="110" Margin="0,0,16,0"
@@ -304,8 +348,25 @@
 
             <TextBlock Text="Status:" VerticalAlignment="Center" Margin="0,0,4,0"
                        ToolTip="Filter by VRCDN upload status." />
-            <ComboBox ItemsSource="{Binding StatusFilterOptions}" SelectedItem="{Binding StatusFilter}" Width="110" Margin="0,0,16,0"
-                      ToolTip="Filter by VRCDN upload status." />
+            <ComboBox ItemsSource="{Binding StatusFilterOptions}" SelectedItem="{Binding StatusFilter}" Width="170" Margin="0,0,16,0"
+                      ToolTip="Filter by whether a photo is on VRCDN or in the gallery.">
+                <ComboBox.ItemTemplate>
+                    <DataTemplate>
+                        <TextBlock>
+                            <TextBlock.Style>
+                                <Style TargetType="TextBlock">
+                                    <Setter Property="Text" Value="{Binding}" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding}" Value="NotUploaded">
+                                            <Setter Property="Text" Value="Not uploaded" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </TextBlock.Style>
+                        </TextBlock>
+                    </DataTemplate>
+                </ComboBox.ItemTemplate>
+            </ComboBox>
 
             <TextBlock Text="Uploaded as:" VerticalAlignment="Center" Margin="0,0,4,0"
                        ToolTip="Filter by which crop (if any) a photo was uploaded to VRCDN with." />
@@ -339,29 +400,46 @@
             <CheckBox Content="Own" IsChecked="{Binding OwnPhotosOnlyFilter}" IsEnabled="{Binding CanFilterOwnPhotosOnly}"
                       VerticalAlignment="Center" Margin="0,0,16,0"
                       ToolTip="Only show photos VRChat itself recorded you as the photographer for (via embedded PNG metadata).&#10;Excludes photos taken by someone else in the same instance, even if they ended up in your library." />
+            <CheckBox Content="Selected only" IsChecked="{Binding SelectedOnlyFilter}"
+                      VerticalAlignment="Center" Margin="0,0,16,0"
+                      ToolTip="Show only the photos you've selected.&#10;A photo you deselect here stays visible (dimmed) until you change a filter, so a mis-click is easy to undo." />
 
-            <TextBlock Text="Faces:" VerticalAlignment="Center" Margin="0,0,4,0"
-                       ToolTip="Show only photos with (or without) a detected face.&#10;Run Detect Faces first to populate this." />
-            <ComboBox ItemsSource="{Binding FaceCountFilterOptions}" SelectedItem="{Binding FaceCountFilter}" Width="70" Margin="0,0,16,0"
-                      ToolTip="Show only photos with (or without) a detected face.&#10;Run Detect Faces first to populate this." />
+            <StackPanel Orientation="Horizontal" Margin="0,2">
+                <TextBlock Text="Faces:" VerticalAlignment="Center" Margin="0,0,4,0"
+                           ToolTip="Show only photos with (or without) a detected face.&#10;Run Detect Faces first to populate this." />
+                <ComboBox ItemsSource="{Binding FaceCountFilterOptions}" SelectedItem="{Binding FaceCountFilter}" Width="70" Margin="0,0,16,0"
+                          ToolTip="Show only photos with (or without) a detected face.&#10;Run Detect Faces first to populate this." />
+            </StackPanel>
 
-            <TextBlock Text="People:" VerticalAlignment="Center" Margin="0,0,4,0"
-                       ToolTip="Filter by how many people VRCX recorded in the instance when the photo was taken.&#10;This is VRCX's headcount, not the number of detected faces." />
-            <ComboBox ItemsSource="{Binding PlayerCountFilterOptions}" SelectedItem="{Binding PlayerCountFilter}" Width="130" Margin="0,0,16,0"
-                      ToolTip="Filter by how many people VRCX recorded in the instance when the photo was taken.&#10;This is VRCX's headcount, not the number of detected faces." />
+            <StackPanel Orientation="Horizontal" Margin="0,2">
+                <TextBlock Text="People:" VerticalAlignment="Center" Margin="0,0,4,0"
+                           ToolTip="Filter by how many people VRCX recorded in the instance when the photo was taken.&#10;This is VRCX's headcount, not the number of detected faces." />
+                <ComboBox ItemsSource="{Binding PlayerCountFilterOptions}" SelectedItem="{Binding PlayerCountFilter}" Width="130" Margin="0,0,16,0"
+                          ToolTip="Filter by how many people VRCX recorded in the instance when the photo was taken.&#10;This is VRCX's headcount, not the number of detected faces." />
+            </StackPanel>
 
-            <TextBlock Text="Confidence:" VerticalAlignment="Center" Margin="0,0,4,0"
-                       ToolTip="Hide face-match suggestions below this confidence.&#10;All the way left = off (show everything).&#10;This isn't a percentage - most matches fall between about 0.10 and 0.22, so the slider is scaled to that range." />
-            <!-- Real stored confidence values are NOT 0-1: for the common case (2+ registered
-                 people), it's CCIP's own match score margin over the runner-up candidate, which
-                 only ever gets stored above its 0.10 acceptance floor (FaceMatcher.
-                 DifferentialMarginThreshold) and rarely exceeds ~0.22 even for a clean match -
-                 0.20 is already the AutoTagThreshold bar. A 0-1 (or the old CLIP-era 0-0.5)
-                 slider made almost its entire range show zero results. -->
-            <Slider Minimum="0" Maximum="0.25" Value="{Binding MinSuggestionConfidence}" Width="120" VerticalAlignment="Center"
-                    ToolTip="Hide face-match suggestions below this confidence.&#10;All the way left = off (show everything).&#10;This isn't a percentage - most matches fall between about 0.10 and 0.22, so the slider is scaled to that range." />
-            <TextBlock Text="{Binding MinSuggestionConfidenceLabel}" VerticalAlignment="Center" Width="32" Margin="4,0,16,0" />
-        </StackPanel>
+            <StackPanel Orientation="Horizontal" Margin="0,2">
+                <TextBlock Text="Confidence:" VerticalAlignment="Center" Margin="0,0,4,0"
+                           ToolTip="Hide face-match suggestions below this confidence.&#10;All the way left = off (show everything).&#10;This isn't a percentage - most matches fall between about 0.10 and 0.22, so the slider is scaled to that range." />
+                <!-- Real stored confidence values are NOT 0-1: for the common case (2+ registered
+                     people), it's CCIP's own match score margin over the runner-up candidate, which
+                     only ever gets stored above its 0.10 acceptance floor (FaceMatcher.
+                     DifferentialMarginThreshold) and rarely exceeds ~0.22 even for a clean match -
+                     0.20 is already the AutoTagThreshold bar. A 0-1 (or the old CLIP-era 0-0.5)
+                     slider made almost its entire range show zero results. -->
+                <Slider x:Name="ConfidenceSlider" Minimum="0" Maximum="0.25" Value="{Binding MinSuggestionConfidence, UpdateSourceTrigger=Explicit}" views:CommitOnReleaseSlider.IsEnabled="True" Width="120" VerticalAlignment="Center"
+                        ToolTip="Hide face-match suggestions below this confidence.&#10;All the way left = off (show everything).&#10;This isn't a percentage - most matches fall between about 0.10 and 0.22, so the slider is scaled to that range." />
+                <TextBlock VerticalAlignment="Center" Width="32" Margin="4,0,16,0">
+                    <TextBlock.Text>
+                        <MultiBinding Converter="{StaticResource ConfidenceLabelConverter}">
+                            <Binding Path="Value" ElementName="ConfidenceSlider" />
+                            <Binding Path="MinSuggestionConfidence" />
+                            <Binding Path="Maximum" ElementName="ConfidenceSlider" />
+                        </MultiBinding>
+                    </TextBlock.Text>
+                </TextBlock>
+            </StackPanel>
+        </WrapPanel>
 
         <!-- Photo grid (left) + action buttons (right). -->
         <Grid Grid.Row="1">
@@ -369,6 +447,24 @@
                 <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+            </Grid.RowDefinitions>
+
+            <!-- Rescan suggestion - see RescanSuggestion. Same colors as ToastOverlay, but in the
+                 layout rather than over the grid, since it stays until acted on. -->
+            <Border Grid.Row="0" Grid.Column="0" Margin="8,0,8,8" Padding="12,6" CornerRadius="4"
+                    Background="#EE1B3A5E" BorderBrush="Cyan" BorderThickness="1"
+                    Visibility="{Binding RescanSuggestionMessage, Converter={StaticResource NullToVisibilityConverter}}">
+                <DockPanel>
+                    <Button DockPanel.Dock="Right" Content="Dismiss" Command="{Binding DismissRescanSuggestionCommand}"
+                            Padding="8,2" Margin="8,0,0,0" ToolTip="Hide this until the app is next started." />
+                    <Button DockPanel.Dock="Right" Content="Rescan now" Command="{Binding ScanLibraryCommand}"
+                            Padding="8,2" Margin="8,0,0,0" ToolTip="{Binding ScanLibraryTooltip}" />
+                    <TextBlock Text="{Binding RescanSuggestionMessage}" Foreground="White" VerticalAlignment="Center" TextWrapping="Wrap" />
+                </DockPanel>
+            </Border>
 
             <!-- Uses ListBox rather than a plain ItemsControl: plain ItemsControl does
                  NOT actually virtualize regardless of VirtualizingPanel/VirtualizingStackPanel
@@ -377,7 +473,7 @@
                  fully realized on the UI thread at startup, freezing the window for many
                  seconds. Selection chrome is stripped via ItemContainerStyle since we use our
                  own CheckBox-based multi-select, not ListBox's built-in selection. -->
-        <ListBox Grid.Column="0" x:Name="PhotoGrid" ItemsSource="{Binding Rows}"
+        <ListBox Grid.Row="1" Grid.Column="0" x:Name="PhotoGrid" ItemsSource="{Binding Rows}"
                  SizeChanged="PhotoGrid_SizeChanged"
                  ScrollViewer.CanContentScroll="True"
                  VirtualizingPanel.IsVirtualizing="True"
@@ -415,13 +511,33 @@
             </ListBox.ItemTemplate>
         </ListBox>
 
-            <!-- Action buttons - all the same width via a fixed-width vertical StackPanel
-                 (Button's default HorizontalAlignment is Stretch, so each fills it). -->
-            <StackPanel Grid.Column="1" Orientation="Vertical" Width="170" Margin="8">
-                <Button Content="VRCDN Login" Command="{Binding LoginCommand}" Padding="8,4" Margin="0,0,0,8"
+            <!-- Action buttons: a fixed-width panel; short names sit two in a row. -->
+            <!-- Scrolls when the window is too low for all of it. -->
+            <ScrollViewer Grid.Row="0" Grid.RowSpan="2" Grid.Column="1" VerticalScrollBarVisibility="Auto" Focusable="False">
+            <StackPanel Orientation="Vertical" Width="256" Margin="8">
+                <StackPanel.Resources>
+                    <!-- Icon (Tag: a Segoe MDL2 Assets glyph) and text. Content stays a plain string, so screen readers get the name. -->
+                    <Style x:Key="PanelButton" TargetType="Button">
+                        <Setter Property="Padding" Value="6,4" />
+                        <Setter Property="Margin" Value="0,0,0,6" />
+                        <Setter Property="HorizontalContentAlignment" Value="Left" />
+                        <Setter Property="ContentTemplate">
+                            <Setter.Value>
+                                <DataTemplate>
+                                    <StackPanel Orientation="Horizontal">
+                                        <TextBlock Text="{Binding Tag, RelativeSource={RelativeSource AncestorType=Button}}" FontFamily="Segoe MDL2 Assets"
+                                                   FontSize="13" FontWeight="Normal" Width="19" VerticalAlignment="Center" />
+                                        <TextBlock Text="{Binding}" VerticalAlignment="Center" />
+                                    </StackPanel>
+                                </DataTemplate>
+                            </Setter.Value>
+                        </Setter>
+                    </Style>
+                </StackPanel.Resources>
+                <Button Tag="&#xE77B;" Content="{Binding LoginButtonText}" Command="{Binding LoginCommand}"
                         ToolTip="{Binding LoginTooltip}">
                     <Button.Style>
-                        <Style TargetType="Button">
+                        <Style TargetType="Button" BasedOn="{StaticResource PanelButton}">
                             <Style.Triggers>
                                 <!-- Session expired - the only other sign is a status-bar message
                                      that a later status update can immediately overwrite/hide. -->
@@ -434,56 +550,76 @@
                         </Style>
                     </Button.Style>
                 </Button>
-
-                <Separator Margin="0,0,0,8" />
-                <Button Content="Filter (Ctrl+F)" Click="FilterButton_Click" Padding="8,4" Margin="0,0,0,8"
+                <Button Style="{StaticResource PanelButton}" Tag="&#xE71C;" Content="Filter… (Ctrl+F)" Click="FilterButton_Click"
                         ToolTip="Open a standalone filter panel - the same filters as the bar above, in one window you can keep open on the side." />
-
-                <Separator Margin="0,0,0,8" />
-                <Button Content="Scan Libraries" Command="{Binding ScanLibraryCommand}" Padding="8,4" Margin="0,0,0,8"
-                        ToolTip="{Binding ScanLibraryTooltip}" />
-                <Button Content="Cross-reference Gamelog" Command="{Binding CrossReferenceGamelogCommand}" Padding="8,4" Margin="0,0,0,8"
-                        ToolTip="{Binding CrossReferenceGamelogTooltip}" />
-                <Button Content="Sync VRC Players" Command="{Binding SyncVrcPlayerDataCommand}" Padding="8,4" Margin="0,0,0,8"
-                        ToolTip="{Binding SyncVrcPlayerDataTooltip}" />
-
-                <Separator Margin="0,0,0,8" />
-                <Button Content="Detect Faces" Command="{Binding ScanFacesCommand}" Padding="8,4" Margin="0,0,0,8"
-                        ToolTip="{Binding ScanFacesTooltip}" />
-                <Button Content="Suggest Faces" Command="{Binding SuggestFacesCommand}" Padding="8,4" Margin="0,0,0,8"
-                        ToolTip="{Binding SuggestFacesTooltip}" />
-                <Button Content="Classify Ratings" Command="{Binding ClassifyPhotosCommand}" Padding="8,4" Margin="0,0,0,8"
-                        ToolTip="{Binding ClassifyPhotosTooltip}" />
-                <Button Content="Classify Avatars" Command="{Binding ClassifyAvatarsCommand}" Padding="8,4" Margin="0,0,0,8"
-                        ToolTip="{Binding ClassifyAvatarsTooltip}" />
-
-                <Separator Margin="0,0,0,8" />
-                <Button Content="Crop Print Borders" Command="{Binding CropPrintSelectedCommand}" Padding="8,4" Margin="0,0,0,8"
-                        ToolTip="{Binding CropPrintSelectedTooltip}" />
-
-                <Separator Margin="0,0,0,8" />
-                <!-- No batch-wide crop dropdown anymore - uploads at the original resolution
-                     (uncropped) by default. Hover a photo and press [ / ] to cycle it through a
-                     crop ratio individually (see README's Keyboard Shortcuts section and
-                     Settings' Upload Crop Presets reference panel) before uploading it. -->
-                <Button Content="Upload Selected" Command="{Binding UploadSelectedCommand}" Padding="8,4" Margin="0,0,0,8" FontWeight="Bold"
-                        ToolTip="{Binding UploadSelectedTooltip}" />
-                <Button Content="Sync VRCDN Metadata" Command="{Binding SyncMetadataCommand}" Padding="8,4" Margin="0,0,0,8"
-                        ToolTip="{Binding SyncMetadataTooltip}" />
-                <Button Content="Remove from VRCDN" Command="{Binding RemoveFromVrcdnCommand}" Padding="8,4" Margin="0,0,0,8"
-                        ToolTip="{Binding RemoveFromVrcdnTooltip}" />
-                <Button Command="{Binding DeselectAllCommand}" Padding="8,4" Margin="0,0,0,8"
-                        Content="{Binding SelectedCount}" ContentStringFormat="Deselect {0} photos"
+                <!-- The way from photos on this PC to the gallery, in order. NextStep always says what is left. -->
+                <Border x:Name="PublishPanel" BorderBrush="Gold" BorderThickness="1" CornerRadius="4" Padding="8,6,8,2" Margin="0,2,0,8">
+                    <StackPanel>
+                        <TextBlock Text="Publish" FontWeight="Bold" FontSize="14" />
+                        <TextBlock x:Name="NextStepText" Text="{Binding NextStep}" TextWrapping="Wrap" Margin="0,2,0,8" AutomationProperties.LiveSetting="Polite" />
+                        <Button Style="{StaticResource PanelButton}" Tag="&#xE734;" Content="1  Choose best photos…" Click="BestPhotosButton_Click"
+                                ToolTip="Find the best photo of each moment: what to upload next, and which photos on VRCDN are repeats. You can also select photos in the grid yourself." />
+                        <Button Style="{StaticResource PanelButton}" Tag="&#xE898;" Content="{Binding UploadButtonText}" Command="{Binding UploadSelectedCommand}" FontWeight="Bold"
+                                ToolTip="{Binding UploadSelectedTooltip}" ToolTipService.ShowOnDisabled="True" />
+                        <Button Style="{StaticResource PanelButton}" Tag="&#xE753;" Content="{Binding DynamicGalleryButtonText}" Command="{Binding DynamicGalleryCommand}"
+                                ToolTip="{Binding DynamicGalleryTooltip}" />
+                        <Button Style="{StaticResource PanelButton}" Tag="&#xE7BA;" Content="{Binding UnreadableText}" Command="{Binding ShowUnreadableCommand}"
+                                Visibility="{Binding UnreadableText, Converter={StaticResource NullToVisibilityConverter}}"
+                                ToolTip="The app has these as uploaded, but VRCDN doesn't serve them. Shows only those photos: select them, remove them from VRCDN, then upload them again." />
+                        <CheckBox IsChecked="{Binding UpdateGalleryByItself}" Margin="0,0,0,8"
+                                  ToolTip="A minute after the last upload or removal the gallery is updated without a click. Needs the gallery and its world ID (Settings).">
+                            <TextBlock Text="Update the gallery by itself" TextWrapping="Wrap" />
+                        </CheckBox>
+                        <Separator Margin="0,0,0,6" />
+                        <Button Style="{StaticResource PanelButton}" Tag="&#xE74D;" Content="{Binding RemoveButtonText}" Command="{Binding RemoveFromVrcdnCommand}"
+                                ToolTip="{Binding RemoveFromVrcdnTooltip}" ToolTipService.ShowOnDisabled="True" />
+                        <Button Style="{StaticResource PanelButton}" Tag="&#xE75C;" Content="Clean up gallery…" Click="CleanUpGalleryButton_Click"
+                                ToolTip="Suggests photos to take out of the gallery: repeats, QR codes, prints, plain backgrounds, very dark ones. You decide about each. They stay on VRCDN." />
+                    </StackPanel>
+                </Border>
+                <Button Style="{StaticResource PanelButton}" Tag="&#xE8E6;" Command="{Binding DeselectAllCommand}" Content="{Binding DeselectButtonText}"
                         ToolTip="Clear the current photo selection - the thick gold border marks which photos are selected." />
-
-                <Button Content="Update VRCDN Index" Command="{Binding UpdateVrcdnIndexCommand}" Padding="8,4" Margin="0,0,0,8"
-                        ToolTip="{Binding UpdateVrcdnIndexTooltip}" />
-
-                <Separator Margin="0,0,0,8" />
-                <Button Content="Settings" Click="SettingsButton_Click" Padding="8,4" Margin="0,0,0,8"
-                        ToolTip="App preferences, including the WD14, CLIP, and avatar-classifier model folders." />
-                <Button Content="About" Click="AboutButton_Click" Padding="8,4" Margin="0,0,0,8"
-                        ToolTip="About this app, and its VRChat/VRCDN disclaimer." />
+                <TextBlock Text="New photos" FontWeight="Bold" Margin="0,4,0,2" />
+                <TextBlock Text="{Binding ScanHint}" TextWrapping="Wrap" Foreground="Gray" Margin="0,0,0,6"
+                           Visibility="{Binding ScanHint, Converter={StaticResource NullToVisibilityConverter}}" />
+                <UniformGrid Columns="2" Margin="-2,0">
+                    <Button Style="{StaticResource PanelButton}" Tag="&#xE72C;" Content="Scan Libraries" Command="{Binding ScanLibraryCommand}" Margin="2,0,2,6"
+                            ToolTip="{Binding ScanLibraryTooltip}" />
+                    <Button Style="{StaticResource PanelButton}" Tag="&#xED14;" Content="QR Codes…" Click="QrCodesButton_Click" Margin="2,0,2,6"
+                            ToolTip="QR codes found in your photos, newest first, with their links. New photos are checked by themselves." />
+                    <Button Style="{StaticResource PanelButton}" Tag="&#xE76E;" Content="Detect Faces" Command="{Binding ScanFacesCommand}" Margin="2,0,2,6"
+                            ToolTip="{Binding ScanFacesTooltip}" />
+                    <Button Style="{StaticResource PanelButton}" Tag="&#xEA80;" Content="Suggest Faces" Command="{Binding SuggestFacesCommand}" Margin="2,0,2,6"
+                            ToolTip="{Binding SuggestFacesTooltip}" />
+                    <Button Style="{StaticResource PanelButton}" Tag="&#xE8EC;" Content="Classify Ratings" Command="{Binding ClassifyPhotosCommand}" Margin="2,0,2,6"
+                            ToolTip="{Binding ClassifyPhotosTooltip}" />
+                    <Button Style="{StaticResource PanelButton}" Tag="&#xE8FB;" Content="Review Ratings…" Click="ReviewRatingsButton_Click" Margin="2,0,2,6"
+                            ToolTip="Decide photo by photo what may be shared: doubtful photos on VRCDN first, then questionable and explicit ones, close calls and unrated photos." />
+                </UniformGrid>
+                <Expander Header="More tools" Margin="0,0,0,8" ToolTip="Things you rarely need.">
+                    <StackPanel Margin="0,6,0,0">
+                        <Button Style="{StaticResource PanelButton}" Tag="&#xE716;" Content="Sync VRC Players" Command="{Binding SyncVrcPlayerDataCommand}"
+                                ToolTip="{Binding SyncVrcPlayerDataTooltip}" />
+                        <Button Style="{StaticResource PanelButton}" Tag="&#xE81C;" Content="Cross-reference Gamelog" Command="{Binding CrossReferenceGamelogCommand}"
+                                ToolTip="{Binding CrossReferenceGamelogTooltip}" />
+                        <Button Style="{StaticResource PanelButton}" Tag="&#xE77B;" Content="Classify Avatars" Command="{Binding ClassifyAvatarsCommand}"
+                                ToolTip="{Binding ClassifyAvatarsTooltip}" />
+                        <Button Style="{StaticResource PanelButton}" Tag="&#xE7A8;" Content="Crop Print Borders" Command="{Binding CropPrintSelectedCommand}"
+                                ToolTip="{Binding CropPrintSelectedTooltip}" />
+                        <Button Style="{StaticResource PanelButton}" Tag="&#xE722;" Content="Photographers…" Click="PhotographersButton_Click"
+                                ToolTip="How many photos each photographer has in the library, on VRCDN and in the gallery world." />
+                        <Button Style="{StaticResource PanelButton}" Tag="&#xE895;" Content="Sync VRCDN Metadata" Command="{Binding SyncMetadataCommand}"
+                                ToolTip="{Binding SyncMetadataTooltip}" />
+                        <Button Style="{StaticResource PanelButton}" Tag="&#xE8FD;" Content="Update VRCDN Index" Command="{Binding UpdateVrcdnIndexCommand}"
+                                ToolTip="{Binding UpdateVrcdnIndexTooltip}" />
+                    </StackPanel>
+                </Expander>
+                <UniformGrid Columns="2" Margin="-2,0">
+                    <Button Style="{StaticResource PanelButton}" Tag="&#xE713;" Content="Settings…" Click="SettingsButton_Click" Margin="2,0,2,6"
+                            ToolTip="App preferences, including the WD14, CLIP, and avatar-classifier model folders." />
+                    <Button Style="{StaticResource PanelButton}" Tag="&#xE946;" Content="About…" Click="AboutButton_Click" Margin="2,0,2,6"
+                            ToolTip="About this app, and its VRChat/VRCDN disclaimer." />
+                </UniformGrid>
 
                 <!-- Neither of these changes which photos show (Sort just reorders, Thumbnail
                      size just changes how big they render), so they live here instead of the
@@ -496,6 +632,7 @@
                 <Slider Minimum="80" Maximum="400" Value="{Binding ThumbnailSize}"
                         ToolTip="Size of each photo thumbnail in the grid." />
             </StackPanel>
+            </ScrollViewer>
         </Grid>
 
         <!-- Status bar - QuotaDisplay docked right so it doesn't get pushed off-screen by a

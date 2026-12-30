@@ -170,7 +170,7 @@ public static class FaceSuggestionService
                 // GetTrimmedReferences' doc comment) only once TrimOutliers has actually run and
                 // filtered the set; below that, fall back to one averaged centroid, which is
                 // safer for a small, unfiltered reference set (see ComputeCentroid's doc
-                // comment for the real case - Sayakiss, 4 references - this fixed).
+                // comment for the real case - one person, 4 references - this fixed).
                 if (trimmed.Count >= FaceMatcher.MinReferencesForTrimming)
                 {
                     personRefs[person.Id] = trimmed;

@@ -14,7 +14,7 @@
     <!-- Project metadata only (GenerateAssemblyInfo=false above means this does NOT get
          embedded into the built exe's file properties) - single source of truth for what
          release a given commit/tag corresponds to. See CHANGELOG.md. -->
-    <Version>1.1.0</Version>
+    <Version>1.2.0</Version>
     <!-- Velopack needs a custom Main() (App.xaml.cs) that calls VelopackApp.Build().Run()
          before anything else, so the SDK's own auto-generated WPF entry point (normally
          produced from App.xaml's ApplicationDefinition build action) has to be turned off.
@@ -32,6 +32,8 @@
          the deterministic fix. -->
     <StartupObject>VrcPhotoManager.App</StartupObject>
     <EnableDefaultApplicationDefinition>false</EnableDefaultApplicationDefinition>
+    <!-- The test project lives under tests/ and must not be compiled into the app. -->
+    <DefaultItemExcludes>$(DefaultItemExcludes);tests/**</DefaultItemExcludes>
   </PropertyGroup>
 
   <ItemGroup>
@@ -45,7 +47,16 @@
   </ItemGroup>
 
   <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+
+  <ItemGroup>
     <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.10" />
+    <!-- MCP mode ("VrcPhotoManager.exe mcp" flag, see Mcp/McpServerHost.cs): stdio MCP server that drives the running app over
+         its control pipe. Same versions as VrSessionMonitor's proc-thaw server. -->
+    <PackageReference Include="ModelContextProtocol" Version="2.4.0" />
+    <!-- The same tools served by the open app over local HTTP (Mcp/McpHttpHost.cs). -->
+    <PackageReference Include="ModelContextProtocol.AspNetCore" Version="2.4.0" />
     <PackageReference Include="Microsoft.EntityFrameworkCore.Design" Version="10.0.10">
       <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
       <PrivateAssets>all</PrivateAssets>
@@ -57,6 +68,7 @@
     <PackageReference Include="OpenCvSharp4.runtime.win" Version="4.13.0.20260627" />
     <PackageReference Include="SQLitePCLRaw.bundle_e_sqlite3" Version="3.0.4" />
     <PackageReference Include="Velopack" Version="1.2.0" />
+    <PackageReference Include="ZXingCpp" Version="0.5.7" />
   </ItemGroup>
 
 </Project>

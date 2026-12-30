@@ -247,6 +247,139 @@ namespace VrcPhotoManager.Migrations
                     b.ToTable("face_labels", (string)null);
                 });
 
+            modelBuilder.Entity("VrcPhotoManager.Models.GalleryPlacement", b =>
+                {
+                    b.Property<long>("PhotoId")
+                        .HasColumnType("INTEGER")
+                        .HasColumnName("photo_id");
+
+                    b.Property<string>("ExportedAt")
+                        .IsRequired()
+                        .HasColumnType("TEXT")
+                        .HasColumnName("exported_at");
+
+                    b.Property<int?>("PackEntry")
+                        .HasColumnType("INTEGER")
+                        .HasColumnName("pack_entry");
+
+                    b.Property<long?>("PackUploadId")
+                        .HasColumnType("INTEGER")
+                        .HasColumnName("pack_upload_id");
+
+                    b.Property<int>("RoomIndex")
+                        .HasColumnType("INTEGER")
+                        .HasColumnName("room_index");
+
+                    b.Property<string>("RoomTitle")
+                        .IsRequired()
+                        .HasColumnType("TEXT")
+                        .HasColumnName("room_title");
+
+                    b.Property<long?>("SheetUploadId")
+                        .HasColumnType("INTEGER")
+                        .HasColumnName("sheet_upload_id");
+
+                    b.Property<int>("Slot")
+                        .HasColumnType("INTEGER")
+                        .HasColumnName("slot");
+
+                    b.Property<int?>("TileH")
+                        .HasColumnType("INTEGER")
+                        .HasColumnName("tile_h");
+
+                    b.Property<int?>("TileW")
+                        .HasColumnType("INTEGER")
+                        .HasColumnName("tile_w");
+
+                    b.Property<int?>("TileX")
+                        .HasColumnType("INTEGER")
+                        .HasColumnName("tile_x");
+
+                    b.Property<int?>("TileY")
+                        .HasColumnType("INTEGER")
+                        .HasColumnName("tile_y");
+
+                    b.HasKey("PhotoId");
+
+                    b.HasIndex("PackUploadId");
+
+                    b.HasIndex("SheetUploadId");
+
+                    b.ToTable("gallery_placements", (string)null);
+                });
+
+            modelBuilder.Entity("VrcPhotoManager.Models.GalleryUpload", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER")
+                        .HasColumnName("id");
+
+                    b.Property<string>("ContentKey")
+                        .HasColumnType("TEXT")
+                        .HasColumnName("content_key");
+
+                    b.Property<string>("CreatedAt")
+                        .IsRequired()
+                        .HasColumnType("TEXT")
+                        .HasColumnName("created_at");
+
+                    b.Property<int?>("Height")
+                        .HasColumnType("INTEGER")
+                        .HasColumnName("height");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasColumnType("TEXT")
+                        .HasColumnName("kind");
+
+                    b.Property<long?>("LastExportGeneration")
+                        .HasColumnType("INTEGER")
+                        .HasColumnName("last_export_generation");
+
+                    b.Property<string>("OriginalName")
+                        .IsRequired()
+                        .HasColumnType("TEXT")
+                        .HasColumnName("original_name");
+
+                    b.Property<string>("PayloadJson")
+                        .HasColumnType("TEXT")
+                        .HasColumnName("payload_json");
+
+                    b.Property<string>("RemoteId")
+                        .IsRequired()
+                        .HasColumnType("TEXT")
+                        .HasColumnName("remote_id");
+
+                    b.Property<string>("RemoteUrl")
+                        .IsRequired()
+                        .HasColumnType("TEXT")
+                        .HasColumnName("remote_url");
+
+                    b.Property<long>("SizeBytes")
+                        .HasColumnType("INTEGER")
+                        .HasColumnName("size_bytes");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasColumnType("TEXT")
+                        .HasColumnName("status");
+
+                    b.Property<int?>("Width")
+                        .HasColumnType("INTEGER")
+                        .HasColumnName("width");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ContentKey")
+                        .IsUnique()
+                        .HasFilter("content_key IS NOT NULL");
+
+                    b.HasIndex("RemoteId");
+
+                    b.ToTable("gallery_uploads", (string)null);
+                });
+
             modelBuilder.Entity("VrcPhotoManager.Models.GamelogInferredPlayer", b =>
                 {
                     b.Property<long>("Id")
@@ -359,6 +492,30 @@ namespace VrcPhotoManager.Migrations
                     b.ToTable("libraries", (string)null);
                 });
 
+            modelBuilder.Entity("VrcPhotoManager.Models.MomentChoice", b =>
+                {
+                    b.Property<long>("PhotoId")
+                        .HasColumnType("INTEGER")
+                        .HasColumnName("photo_id");
+
+                    b.Property<string>("ChoiceId")
+                        .IsRequired()
+                        .HasColumnType("TEXT")
+                        .HasColumnName("choice_id");
+
+                    b.Property<DateTime>("DecidedAt")
+                        .HasColumnType("TEXT")
+                        .HasColumnName("decided_at");
+
+                    b.Property<bool>("Kept")
+                        .HasColumnType("INTEGER")
+                        .HasColumnName("kept");
+
+                    b.HasKey("PhotoId");
+
+                    b.ToTable("moment_choices", (string)null);
+                });
+
             modelBuilder.Entity("VrcPhotoManager.Models.PersonReferencePhoto", b =>
                 {
                     b.Property<long>("Id")
@@ -418,6 +575,14 @@ namespace VrcPhotoManager.Migrations
                         .HasColumnType("REAL")
                         .HasColumnName("avatar_type_confidence");
 
+                    b.Property<string>("Caption")
+                        .HasColumnType("TEXT")
+                        .HasColumnName("caption");
+
+                    b.Property<string>("CapturedOverride")
+                        .HasColumnType("TEXT")
+                        .HasColumnName("captured_override");
+
                     b.Property<double>("CropOffsetX")
                         .HasColumnType("REAL")
                         .HasColumnName("crop_offset_x");
@@ -445,6 +610,10 @@ namespace VrcPhotoManager.Migrations
                     b.Property<long>("FileSize")
                         .HasColumnType("INTEGER")
                         .HasColumnName("file_size");
+
+                    b.Property<DateTime?>("GalleryApprovedAt")
+                        .HasColumnType("TEXT")
+                        .HasColumnName("gallery_approved_at");
 
                     b.Property<int?>("Height")
                         .HasColumnType("INTEGER")
@@ -474,9 +643,23 @@ namespace VrcPhotoManager.Migrations
                         .HasColumnType("TEXT")
                         .HasColumnName("pending_removal_remote_id");
 
+                    b.Property<string>("PhotographerOverride")
+                        .HasColumnType("TEXT")
+                        .HasColumnName("photographer_override");
+
                     b.Property<string>("Rating")
                         .HasColumnType("TEXT")
                         .HasColumnName("rating");
+
+                    b.Property<bool>("RatingByUser")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER")
+                        .HasDefaultValue(false)
+                        .HasColumnName("rating_by_user");
+
+                    b.Property<DateTime?>("RejectedInVrChatAt")
+                        .HasColumnType("TEXT")
+                        .HasColumnName("rejected_in_vrchat_at");
 
                     b.Property<string>("RemoteId")
                         .HasColumnType("TEXT")
@@ -499,13 +682,25 @@ namespace VrcPhotoManager.Migrations
                         .HasColumnType("TEXT")
                         .HasColumnName("remote_url");
 
+                    b.Property<DateTime?>("RemovedInVrChatAt")
+                        .HasColumnType("TEXT")
+                        .HasColumnName("removed_in_vrchat_at");
+
                     b.Property<bool>("Selected")
                         .HasColumnType("INTEGER")
                         .HasColumnName("selected");
 
+                    b.Property<string>("ShareDecision")
+                        .HasColumnType("TEXT")
+                        .HasColumnName("share_decision");
+
                     b.Property<byte[]>("Thumbnail")
                         .HasColumnType("BLOB")
                         .HasColumnName("thumbnail");
+
+                    b.Property<double?>("UnsafeScore")
+                        .HasColumnType("REAL")
+                        .HasColumnName("unsafe_score");
 
                     b.Property<string>("UploadCropMode")
                         .HasColumnType("TEXT")
@@ -519,6 +714,10 @@ namespace VrcPhotoManager.Migrations
                         .HasColumnType("TEXT")
                         .HasColumnName("uploaded_format");
 
+                    b.Property<int?>("UploadedHeight")
+                        .HasColumnType("INTEGER")
+                        .HasColumnName("uploaded_height");
+
                     b.Property<double>("UploadedOffsetX")
                         .HasColumnType("REAL")
                         .HasColumnName("uploaded_offset_x");
@@ -526,6 +725,10 @@ namespace VrcPhotoManager.Migrations
                     b.Property<double>("UploadedOffsetY")
                         .HasColumnType("REAL")
                         .HasColumnName("uploaded_offset_y");
+
+                    b.Property<int?>("UploadedWidth")
+                        .HasColumnType("INTEGER")
+                        .HasColumnName("uploaded_width");
 
                     b.Property<int?>("Width")
                         .HasColumnType("INTEGER")
@@ -543,6 +746,10 @@ namespace VrcPhotoManager.Migrations
                         .HasColumnType("INTEGER")
                         .HasColumnName("world_name_inferred");
 
+                    b.Property<string>("WorldOverride")
+                        .HasColumnType("TEXT")
+                        .HasColumnName("world_override");
+
                     b.HasKey("Id");
 
                     b.HasIndex("LocalPath")
@@ -555,6 +762,67 @@ namespace VrcPhotoManager.Migrations
                     b.HasIndex("RemoteStatus");
 
                     b.ToTable("photos", (string)null);
+                });
+
+            modelBuilder.Entity("VrcPhotoManager.Models.PhotoAnalysis", b =>
+                {
+                    b.Property<long>("PhotoId")
+                        .HasColumnType("INTEGER")
+                        .HasColumnName("photo_id");
+
+                    b.Property<double>("Brightness")
+                        .HasColumnType("REAL")
+                        .HasColumnName("brightness");
+
+                    b.Property<double>("Camera")
+                        .HasColumnType("REAL")
+                        .HasColumnName("camera");
+
+                    b.Property<double>("CutOff")
+                        .HasColumnType("REAL")
+                        .HasColumnName("cut_off");
+
+                    b.Property<double>("EyesClosed")
+                        .HasColumnType("REAL")
+                        .HasColumnName("eyes_closed");
+
+                    b.Property<int>("Faces")
+                        .HasColumnType("INTEGER")
+                        .HasColumnName("faces");
+
+                    b.Property<double>("Gesture")
+                        .HasColumnType("REAL")
+                        .HasColumnName("gesture");
+
+                    b.Property<byte[]>("Layout")
+                        .IsRequired()
+                        .HasColumnType("BLOB")
+                        .HasColumnName("layout");
+
+                    b.Property<double>("Menu")
+                        .HasColumnType("REAL")
+                        .HasColumnName("menu");
+
+                    b.Property<double>("Sharpness")
+                        .HasColumnType("REAL")
+                        .HasColumnName("sharpness");
+
+                    b.Property<double>("Smile")
+                        .HasColumnType("REAL")
+                        .HasColumnName("smile");
+
+                    b.Property<byte[]>("Tags")
+                        .IsRequired()
+                        .HasColumnType("BLOB")
+                        .HasColumnName("tags");
+
+                    b.Property<int>("Version")
+                        .HasColumnType("INTEGER")
+                        .HasColumnName("version");
+
+                    b.HasKey("PhotoId");
+
+                    b.ToTable("photo_analysis", (string)null);
                 });
 
             modelBuilder.Entity("VrcPhotoManager.Models.PhotoPlayer", b =>
@@ -585,6 +853,26 @@ namespace VrcPhotoManager.Migrations
                     b.HasIndex("UserId");
 
                     b.ToTable("photo_players", (string)null);
+                });
+
+            modelBuilder.Entity("VrcPhotoManager.Models.PhotoQr", b =>
+                {
+                    b.Property<long>("PhotoId")
+                        .HasColumnType("INTEGER")
+                        .HasColumnName("photo_id");
+
+                    b.Property<DateTime>("CheckedAt")
+                        .HasColumnType("TEXT")
+                        .HasColumnName("checked_at");
+
+                    b.PrimitiveCollection<string>("Codes")
+                        .IsRequired()
+                        .HasColumnType("TEXT")
+                        .HasColumnName("codes");
+
+                    b.HasKey("PhotoId");
+
+                    b.ToTable("photo_qr", (string)null);
                 });
 
             modelBuilder.Entity("VrcPhotoManager.Models.RegisteredPerson", b =>
@@ -714,6 +1002,52 @@ namespace VrcPhotoManager.Migrations
                         .IsUnique();
 
                     b.ToTable("vrc_user_aliases", (string)null);
+                });
+
+            modelBuilder.Entity("VrcPhotoManager.Models.GalleryPlacement", b =>
+                {
+                    b.HasOne("VrcPhotoManager.Models.GalleryUpload", null)
+                        .WithMany()
+                        .HasForeignKey("PackUploadId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
+                    b.HasOne("VrcPhotoManager.Models.Photo", null)
+                        .WithOne()
+                        .HasForeignKey("VrcPhotoManager.Models.GalleryPlacement", "PhotoId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("VrcPhotoManager.Models.GalleryUpload", null)
+                        .WithMany()
+                        .HasForeignKey("SheetUploadId")
+                        .OnDelete(DeleteBehavior.SetNull);
+                });
+
+            modelBuilder.Entity("VrcPhotoManager.Models.MomentChoice", b =>
+                {
+                    b.HasOne("VrcPhotoManager.Models.Photo", null)
+                        .WithOne()
+                        .HasForeignKey("VrcPhotoManager.Models.MomentChoice", "PhotoId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("VrcPhotoManager.Models.PhotoAnalysis", b =>
+                {
+                    b.HasOne("VrcPhotoManager.Models.Photo", null)
+                        .WithOne()
+                        .HasForeignKey("VrcPhotoManager.Models.PhotoAnalysis", "PhotoId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("VrcPhotoManager.Models.PhotoQr", b =>
+                {
+                    b.HasOne("VrcPhotoManager.Models.Photo", null)
+                        .WithOne()
+                        .HasForeignKey("VrcPhotoManager.Models.PhotoQr", "PhotoId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
                 });
 #pragma warning restore 612, 618
         }

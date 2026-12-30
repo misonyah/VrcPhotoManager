@@ -34,7 +34,7 @@ public static class FaceMatcher
     /// <summary>
     /// Estimated 2026-08-21 from a leave-one-out validation against two real people's reference
     /// photos (see the class doc comment): centroid-based within-person distance averaged 0.070-
-    /// 0.107, and a single measured cross-person pair (MisoNyah vs. Tomaae) averaged 0.308 - a
+    /// 0.107, and a single measured cross-person pair (the user vs. a friend) averaged 0.308 - a
     /// ~0.20 gap. Set to roughly half that gap, same "err toward fewer false positives" spirit as
     /// the original CLIP calibration this replaced, but this is a first-pass estimate from a
     /// two-person sample, not the larger multi-pool calibration run CLIP's original threshold
@@ -89,8 +89,8 @@ public static class FaceMatcher
     /// <summary>How far below the mean similarity-to-centroid a reference embedding has to
     /// fall (in standard deviations) to count as an outlier worth dropping. Motivated by a real,
     /// measured case (originally under CLIP, before the CCIP switch, but the underlying cause is
-    /// embedding-model-agnostic): MisoNyah's 62 reference crops span 44 different VRChat worlds
-    /// versus Tomaae's 22 across just 10 (9 of them the same world) - neither CLIP nor CCIP's
+    /// embedding-model-agnostic): the user's 62 reference crops span 44 different VRChat worlds
+    /// versus a friend's 22 across just 10 (9 of them the same world) - neither CLIP nor CCIP's
     /// preprocessing does any lighting/color correction (two dedicated attempts at adding one,
     /// CLAHE and gray-world white balance, were both tried and measured to make no real
     /// difference - see git history), so a handful of oddly-lit crops can measurably smear an
@@ -127,7 +127,7 @@ public static class FaceMatcher
     /// <summary>Averages a set of reference embeddings into one point - FaceSuggestionService's
     /// fallback for a person whose reference set is too small for TrimOutliers to have run
     /// (below MinReferencesForTrimming), where nearest-neighbor scoring is actually WORSE than
-    /// centroid-averaging: a real, measured case (Sayakiss, 4 untrimmed references, mutual
+    /// centroid-averaging: a real, measured case (one person, 4 untrimmed references, mutual
     /// similarity only 0.23-0.60 versus 0.78+ for people with large trimmed sets) - nearest-
     /// neighbor let each individually-unreliable reference cast its own wide net, matching 165
     /// unrelated faces in one run versus 1 under centroid-averaging. Averaging is the safer

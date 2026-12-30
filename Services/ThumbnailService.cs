@@ -1,6 +1,8 @@
 using System.IO;
 using System.Windows;
+using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using VrcPhotoManager.Services.Gallery;
 
 namespace VrcPhotoManager.Services;
 
@@ -44,57 +46,23 @@ public class ThumbnailService
         string format = "jpg", CancellationToken ct = default) =>
         ResizeAsync(localPath, UploadMaxSide, quality: 92, cropAspectRatio, cropOffsetX, cropOffsetY, format, ct);
 
+    /// <summary>The upload's pixels without encoding: fit to UploadMaxSide, crop, as frozen
+    /// Bgra32. The gallery export renders photo packs and preview sheets from this, so they match
+    /// the uploaded photo exactly (minus the JPEG step).</summary>
+    public BitmapSource RenderUploadPixels(string localPath, double? cropAspectRatio, double cropOffsetX, double cropOffsetY)
+    {
+        var converted = new FormatConvertedBitmap(Render(localPath, UploadMaxSide, cropAspectRatio, cropOffsetX, cropOffsetY), PixelFormats.Bgra32, null, 0);
+        converted.Freeze();
+        return converted;
+    }
+
     private static Task<(byte[] Bytes, int Width, int Height)> ResizeAsync(
         string localPath, int maxSide, int quality, double? cropAspectRatio,
         double cropOffsetX, double cropOffsetY, string format, CancellationToken ct)
     {
         return Task.Run(() =>
         {
-            // Peek dimensions without a full decode first, so we constrain whichever axis
-            // is larger (matches the original Python script's "fit within maxSide, never
-            // upscale" logic) instead of always constraining width, which would distort or
-            // upscale portrait images.
-            var probe = BitmapDecoder.Create(new Uri(localPath), BitmapCreateOptions.DelayCreation, BitmapCacheOption.None);
-            int origWidth = probe.Frames[0].PixelWidth;
-            int origHeight = probe.Frames[0].PixelHeight;
-
-            var bmp = new BitmapImage();
-            bmp.BeginInit();
-            bmp.CacheOption = BitmapCacheOption.OnLoad;
-            if (origWidth >= origHeight && origWidth > maxSide)
-            {
-                bmp.DecodePixelWidth = maxSide;
-            }
-            else if (origHeight > origWidth && origHeight > maxSide)
-            {
-                bmp.DecodePixelHeight = maxSide;
-            }
-            // else already within bounds - decode at native size, don't upscale
-            bmp.UriSource = new Uri(localPath);
-            bmp.EndInit();
-            bmp.Freeze();
-
-            BitmapSource final = bmp;
-            if (cropAspectRatio is double targetRatio)
-            {
-                int w = bmp.PixelWidth, h = bmp.PixelHeight;
-                double currentRatio = (double)w / h;
-                bool cropSides = currentRatio > targetRatio;
-                int cropWidth = cropSides ? Math.Max(1, (int)Math.Round(h * targetRatio)) : w;
-                int cropHeight = cropSides ? h : Math.Max(1, (int)Math.Round(w / targetRatio));
-
-                // cropOffsetX/Y (-1..1) position the crop within its available slack on each
-                // axis instead of always centering it (0 = centered, the previous behavior) -
-                // -1/+1 pin it to one edge. A no-op on whichever axis isn't actually cropped
-                // (its slack is 0 there).
-                int x = cropSides
-                    ? Math.Clamp((int)Math.Round((w - cropWidth) / 2.0 * (1 + cropOffsetX)), 0, w - cropWidth)
-                    : 0;
-                int y = cropSides
-                    ? 0
-                    : Math.Clamp((int)Math.Round((h - cropHeight) / 2.0 * (1 + cropOffsetY)), 0, h - cropHeight);
-                final = new CroppedBitmap(bmp, new Int32Rect(x, y, cropWidth, cropHeight));
-            }
+            BitmapSource final = Render(localPath, maxSide, cropAspectRatio, cropOffsetX, cropOffsetY);
 
             // PngBitmapEncoder has no quality/compression-level knob to set - PNG compression
             // is always lossless. Neither encoder is ever handed a BitmapMetadata, so both
@@ -106,5 +74,46 @@ public class ThumbnailService
             encoder.Save(stream);
             return (stream.ToArray(), final.PixelWidth, final.PixelHeight);
         }, ct);
+    }
+
+    private static BitmapSource Render(string localPath, int maxSide, double? cropAspectRatio, double cropOffsetX, double cropOffsetY)
+    {
+        // Peek dimensions without a full decode first, so we constrain whichever axis
+        // is larger (matches the original Python script's "fit within maxSide, never
+        // upscale" logic) instead of always constraining width, which would distort or
+        // upscale portrait images.
+        // Read through a stream that is closed right away: a Uri-based decoder with
+        // BitmapCacheOption.None keeps the file open until it is garbage collected.
+        int origWidth, origHeight;
+        using (var probeStream = File.OpenRead(localPath))
+        {
+            var probe = BitmapDecoder.Create(probeStream, BitmapCreateOptions.DelayCreation, BitmapCacheOption.None);
+            origWidth = probe.Frames[0].PixelWidth;
+            origHeight = probe.Frames[0].PixelHeight;
+        }
+
+        var bmp = new BitmapImage();
+        bmp.BeginInit();
+        bmp.CacheOption = BitmapCacheOption.OnLoad;
+        if (origWidth >= origHeight && origWidth > maxSide)
+        {
+            bmp.DecodePixelWidth = maxSide;
+        }
+        else if (origHeight > origWidth && origHeight > maxSide)
+        {
+            bmp.DecodePixelHeight = maxSide;
+        }
+        // else already within bounds - decode at native size, don't upscale
+        bmp.UriSource = new Uri(localPath);
+        bmp.EndInit();
+        bmp.Freeze();
+
+        // cropOffsetX/Y (-1..1) position the crop within its available slack on each axis
+        // instead of always centering it - see UploadGeometry.CropRect. Computed from the
+        // decoder's actual output size, so the crop is right even if its rounding ever differs.
+        if (cropAspectRatio is null) return bmp;
+        var crop = new CroppedBitmap(bmp, UploadGeometry.CropRect(bmp.PixelWidth, bmp.PixelHeight, cropAspectRatio, cropOffsetX, cropOffsetY));
+        crop.Freeze();
+        return crop;
     }
 }

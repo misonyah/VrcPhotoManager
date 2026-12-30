@@ -97,6 +97,7 @@ public partial class SettingsWindow : Window
         IndexUrlText.Text = indexUrl is null ? "Current index URL: (none published yet)" : $"Current index URL: {indexUrl}";
 
         UploadFormatBox.SelectedIndex = _repo.GetStringSetting(SettingsKeys.UploadImageFormat) == "png" ? 1 : 0;
+        LoadGallerySettings();
 
         DownloadStatusText.Text = GetModelStatusText(ModelDirTextBox.Text, "model.onnx", "selected_tags.csv");
         DownloadCcipStatusText.Text = GetModelStatusText(CcipModelDirTextBox.Text, "model_feat.onnx", "model_metrics.onnx");
@@ -490,6 +491,13 @@ public partial class SettingsWindow : Window
 
     private void SaveButton_Click(object sender, RoutedEventArgs e)
     {
+        if (R2AccessKeyBox.Password.Trim().Length > 0 != R2SecretKeyBox.Password.Trim().Length > 0)
+        {
+            MessageBox.Show(this, "Fill in both the access key ID and the secret access key for Cloudflare R2, or leave both empty.",
+                "Cloudflare R2", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
+        }
+
         // Always save, including an empty box - that's how clearing a path and saving
         // actually clears the underlying setting instead of silently keeping the old value
         // (Directory.Exists("") is false, so an empty saved value already behaves as "not
@@ -519,9 +527,160 @@ public partial class SettingsWindow : Window
 
         string uploadFormat = (UploadFormatBox.SelectedItem as System.Windows.Controls.ComboBoxItem)?.Content as string ?? "jpg";
         _repo.SetStringSetting(SettingsKeys.UploadImageFormat, uploadFormat);
+        SaveGallerySettings();
+        _repo.SetBoolSetting(SettingsKeys.McpHttpEnabled, McpHttpCheck.IsChecked == true);
+        _mainViewModel.ApplyMcpHttpSetting();
 
         Close();
     }
+
+    private void CopyMcpSetupButton_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var data = new DataObject();
+            data.SetText(Mcp.McpHttpHost.SetupCommand(Mcp.McpHttpHost.DefaultPort, _credentials.GetOrCreateMcpHttpKey()));
+            // It holds the key: keep it out of Windows' clipboard history and cloud clipboard.
+            data.SetData("ExcludeClipboardContentFromMonitorProcessing", new MemoryStream(new byte[4]));
+            Clipboard.SetDataObject(data, copy: true);
+            CopyMcpSetupButton.Content = "Copied - save these settings, then run it";
+        }
+        catch (System.Runtime.InteropServices.ExternalException)
+        {
+            CopyMcpSetupButton.Content = "The clipboard is busy - try again";
+        }
+    }
+
+    private void LoadGallerySettings()
+    {
+        McpHttpCheck.IsChecked = _repo.GetBoolSetting(SettingsKeys.McpHttpEnabled, false);
+        var g = Services.Gallery.GallerySettings.Load(_repo);
+        GalleryMaxPerRoomBox.Text = g.MaxPerRoom.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        GalleryRatingsPanel.Children.Clear();
+        foreach (string rating in Services.Gallery.GalleryPhotos.AllRatings)
+            GalleryRatingsPanel.Children.Add(new System.Windows.Controls.CheckBox
+            {
+                Content = rating, Tag = rating, IsChecked = g.Ratings.Contains(rating), Margin = new Thickness(0, 0, 12, 0),
+            });
+        GalleryCreditsCheck.IsChecked = g.Credits;
+        GalleryKnownPhotographersCheck.IsChecked = g.KnownPhotographersOnly;
+        GalleryReviewCheck.IsChecked = g.Review;
+        GalleryBrightenCheck.IsChecked = g.BrightenDark;
+        GalleryAfterUploadsCheck.IsChecked = g.UpdateAfterUploads;
+        GalleryWorldIdBox.Text = _repo.GetStringSetting(SettingsKeys.GalleryWorldId) ?? "";
+        GalleryVideosCheck.IsChecked = g.Videos;
+        GalleryVideoCrfBox.Text = g.VideoCrf.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        var video = Services.Gallery.VideoSettings.Load(_repo);
+        R2AccountBox.Text = video.AccountId;
+        R2BucketBox.Text = video.Bucket;
+        R2PublicUrlBox.Text = video.PublicUrl;
+        FfmpegPathBox.Text = video.FfmpegPath;
+        ShowR2KeyState();
+        GalleryPeopleIterationsBox.Text = Services.Gallery.GalleryPeopleSettings.Load(_repo).Iterations.ToString(System.Globalization.CultureInfo.InvariantCulture);
+
+        var info = Services.Gallery.PhotoInfo.Load(_repo, selfUserId: null);
+        var candidates = _repo.GetGalleryCandidates()
+            .Where(p => g.Ratings.Contains(p.Rating ?? Services.Gallery.GalleryPhotos.UnratedRating)
+                && (!g.KnownPhotographersOnly || info.PhotographerKnown(p))).ToList();
+        int noSize = candidates.Count(p => p.UploadedWidth is null);
+        var rooms = Services.Gallery.GalleryLayout.Build(candidates.Where(p => p.UploadedWidth is not null)
+            .Select(p => info.ToLayout(p, credits: false)), g.MaxPerRoom);
+        GalleryPreviewText.Text = $"With the saved settings: {rooms.Sum(r => r.Photos.Count)} photos in {rooms.Count} rooms"
+            + (noSize > 0 ? $" (plus {noSize} uploads whose size is read during the next update)." : ".");
+    }
+
+    private void SaveGallerySettings()
+    {
+        var current = Services.Gallery.GallerySettings.Load(_repo);
+        int Parse(string text, int fallback) => int.TryParse(text.Trim(), System.Globalization.NumberStyles.Integer,
+            System.Globalization.CultureInfo.InvariantCulture, out int v) ? v : fallback;
+        var ratings = GalleryRatingsPanel.Children.OfType<System.Windows.Controls.CheckBox>()
+            .Where(c => c.IsChecked == true).Select(c => (string)c.Tag).ToHashSet();
+        Services.Gallery.GallerySettings.Save(_repo, current with
+        {
+            MaxPerRoom = Math.Clamp(Parse(GalleryMaxPerRoomBox.Text, current.MaxPerRoom), 1, Services.Gallery.GallerySettings.MaxPerRoomLimit),
+            Ratings = ratings,
+            KnownPhotographersOnly = GalleryKnownPhotographersCheck.IsChecked == true,
+            Review = GalleryReviewCheck.IsChecked == true,
+            BrightenDark = GalleryBrightenCheck.IsChecked == true,
+            UpdateAfterUploads = GalleryAfterUploadsCheck.IsChecked == true,
+            Credits = GalleryCreditsCheck.IsChecked == true,
+            Videos = GalleryVideosCheck.IsChecked == true,
+            VideoCrf = Math.Clamp(Parse(GalleryVideoCrfBox.Text, current.VideoCrf), Services.Gallery.GallerySettings.MinVideoCrf, Services.Gallery.GallerySettings.MaxVideoCrf),
+        });
+        _repo.SetStringSetting(SettingsKeys.GalleryWorldId, GalleryWorldIdBox.Text.Trim());
+        TypedVideoSettings().Save(_repo);
+        if (TypedR2Key() is { } key) _credentials.SaveR2Key(key);
+        SavePeopleSettings();
+    }
+
+    private void SavePeopleSettings() => Services.Gallery.GalleryPeopleSettings.Save(_repo, new(
+        int.TryParse(GalleryPeopleIterationsBox.Text.Trim(), System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out int n)
+            ? n : Services.Gallery.GalleryPeopleSettings.Load(_repo).Iterations));
+
+    private async void SavePeopleFileButton_Click(object sender, RoutedEventArgs e)
+    {
+        var dialog = new Microsoft.Win32.SaveFileDialog { Title = "Save people file", FileName = Services.Gallery.GalleryPeople.FileName, Filter = "JSON|*.json" };
+        if (dialog.ShowDialog(this) != true) return;
+        SavePeopleSettings();
+        SavePeopleFileButton.IsEnabled = false;
+        try { await _mainViewModel.SavePeopleFileAsync(dialog.FileName); }
+        finally { SavePeopleFileButton.IsEnabled = true; }
+    }
+
+    private Services.Gallery.VideoSettings TypedVideoSettings() => new(R2AccountBox.Text, R2BucketBox.Text, R2PublicUrlBox.Text, FfmpegPathBox.Text);
+
+    /// <summary>The key pair in the boxes, or null when they are empty, which keeps the saved one.</summary>
+    private Services.Gallery.R2Key? TypedR2Key() =>
+        R2AccessKeyBox.Password.Trim() is { Length: > 0 } id && R2SecretKeyBox.Password.Trim() is { Length: > 0 } secret ? new(id, secret) : null;
+
+    private void ShowR2KeyState()
+    {
+        bool saved = _credentials.LoadR2Key() is not null;
+        RemoveR2KeyButton.IsEnabled = saved;
+        R2StatusText.Text = saved ? "A key is saved. Leave the key boxes empty to keep it." : "No key is saved yet.";
+    }
+
+    private void RemoveR2KeyButton_Click(object sender, RoutedEventArgs e)
+    {
+        _credentials.SaveR2Key(null);
+        ShowR2KeyState();
+        R2StatusText.Text = "The saved key is removed. The token itself still exists at Cloudflare until you delete it there.";
+    }
+
+    private async void TestR2Button_Click(object sender, RoutedEventArgs e)
+    {
+        TestR2Button.IsEnabled = false;
+        R2StatusText.Text = "Testing…";
+        try
+        {
+            using var http = new System.Net.Http.HttpClient { Timeout = TimeSpan.FromSeconds(30) };
+            var output = TypedVideoSettings().Output(TypedR2Key() ?? _credentials.LoadR2Key(), http);
+            await output.Host.CheckAsync(default);
+            R2StatusText.Text = "It works: a test file was stored, read at the public address and deleted. Click Save to keep these settings.";
+        }
+        catch (Exception ex) when (ex is ArgumentException or Services.Gallery.GalleryPublishException)
+        {
+            R2StatusText.Text = ex.Message;
+        }
+        catch (OperationCanceledException)
+        {
+            R2StatusText.Text = "No answer within 30 seconds.";
+        }
+        finally
+        {
+            TestR2Button.IsEnabled = true;
+        }
+    }
+
+    private void BrowseFfmpeg_Click(object sender, RoutedEventArgs e)
+    {
+        var dialog = new Microsoft.Win32.OpenFileDialog { Title = "Choose ffmpeg.exe", Filter = "ffmpeg|ffmpeg.exe" };
+        if (dialog.ShowDialog(this) == true) FfmpegPathBox.Text = dialog.FileName;
+    }
+
+    private void CreateR2TokenLink_Click(object sender, RoutedEventArgs e) =>
+        Process.Start(new ProcessStartInfo("https://dash.cloudflare.com/?to=/:account/r2/api-tokens") { UseShellExecute = true });
 
     /// <summary>Pre-selects the "gist" scope and a descriptive name via query params, so
     /// generating a correctly (and minimally) scoped token is close to one click - see the
@@ -559,6 +718,7 @@ public partial class SettingsWindow : Window
 
             _libraries.AddLocalFolder(path, displayName);
             RefreshLibraryList();
+            _mainViewModel.WatchLibraries();
         }
     }
 
@@ -592,6 +752,7 @@ public partial class SettingsWindow : Window
 
         _libraries.Remove(id);
         RefreshLibraryList();
+        _mainViewModel.WatchLibraries();
     }
 
     /// <summary>Shows the token-entry panel the first time (no saved token yet), otherwise goes
@@ -723,15 +884,30 @@ public partial class SettingsWindow : Window
     }
 
     /// <summary>Pauses/resumes a library without removing it or orphaning its photos - see
-    /// Library.Enabled's own doc comment. Refreshes the main grid immediately (via the shared
-    /// RebuildRowsWithLeadingPadding(0), a plain rebuild with no padding) so hiding/showing a
-    /// library's photos doesn't need Settings to be closed first to take visible effect.</summary>
+    /// Library.Enabled's own doc comment. MainViewModel.TrySetLibraryEnabled saves it and
+    /// refreshes the main grid immediately, so hiding/showing a library's photos doesn't need
+    /// Settings to be closed first - and asks first when turning it off would deselect selected
+    /// photos; on Cancel the box is put back (_revertingLibraryToggle stops that revert from
+    /// re-entering this handler).</summary>
     private void LibraryEnabledToggle_Changed(object sender, RoutedEventArgs e)
     {
-        if ((sender as CheckBox)?.Tag is not long id) return;
-        _libraries.SetEnabled(id, (sender as CheckBox)!.IsChecked == true);
-        _mainViewModel.RebuildRowsWithLeadingPadding(0);
+        if (_revertingLibraryToggle) return;
+        if (sender is not CheckBox { Tag: long id } box) return;
+        bool enabled = box.IsChecked == true;
+        if (_mainViewModel.TrySetLibraryEnabled(id, enabled)) return;
+
+        _revertingLibraryToggle = true;
+        try
+        {
+            box.IsChecked = !enabled;
+        }
+        finally
+        {
+            _revertingLibraryToggle = false;
+        }
     }
+
+    private bool _revertingLibraryToggle;
 
     private void CancelButton_Click(object sender, RoutedEventArgs e)
     {

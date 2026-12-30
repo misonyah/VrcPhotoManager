@@ -15,15 +15,17 @@ namespace VrcPhotoManager.Services;
 /// </summary>
 public class VrcxProfileLookupService
 {
-    // Single-account machine (see project CLAUDE.md) - VRCX names these tables after the local
-    // account's VRChat user id with "usr_" stripped and dashes removed.
-    private const string LocalAccountIdNoPrefix = "f9065286b1f24b7fa00815fc2a117546";
-    private const string FeedAvatarTable = $"usr{LocalAccountIdNoPrefix}_feed_avatar";
-    private const string FriendLogTable = $"usr{LocalAccountIdNoPrefix}_friend_log_current";
-    private const string FriendLogHistoryTable = $"usr{LocalAccountIdNoPrefix}_friend_log_history";
     private const string JoinLeaveTable = "gamelog_join_leave";
-    private const string NotesTable = $"usr{LocalAccountIdNoPrefix}_notes";
-    private const string FeedBioTable = $"usr{LocalAccountIdNoPrefix}_feed_bio";
+
+    // VRCX names its per-account tables after the logged-in account's user id with "usr_"
+    // stripped and dashes removed ("usr_ab-cd" -> "usrabcd_feed_avatar"). Resolved once per
+    // instance from the VRCX database itself; an unresolved prefix makes those queries fail and
+    // degrade to "nothing found", like every other lookup here.
+    private readonly string FeedAvatarTable;
+    private readonly string FriendLogTable;
+    private readonly string FriendLogHistoryTable;
+    private readonly string NotesTable;
+    private readonly string FeedBioTable;
 
     private readonly string _vrcxDbPath;
     private readonly HttpClient _http;
@@ -31,11 +33,54 @@ public class VrcxProfileLookupService
     private VrcxProfileLookupService(string vrcxDbPath)
     {
         _vrcxDbPath = vrcxDbPath;
+        string prefix = ResolveAccountTablePrefix(vrcxDbPath) ?? "usr_unresolved";
+        FeedAvatarTable = $"{prefix}_feed_avatar";
+        FriendLogTable = $"{prefix}_friend_log_current";
+        FriendLogHistoryTable = $"{prefix}_friend_log_history";
+        NotesTable = $"{prefix}_notes";
+        FeedBioTable = $"{prefix}_feed_bio";
         // VRChat's CDN 403s any request with no User-Agent (Cloudflare bot protection) -
         // same header VrcdnApiClient already sends for panel.vrcdn.live.
         _http = new HttpClient();
         _http.DefaultRequestHeaders.UserAgent.ParseAdd(
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) VrcPhotoManager/1.0");
+    }
+
+    /// <summary>"usr" + the account id without "usr_" and dashes, for the account VRCX last
+    /// logged in with; failing that, the only account with a friend_log_current table. Null when
+    /// neither settles it (no VRCX data yet, or several accounts and no last login recorded).</summary>
+    private static string? ResolveAccountTablePrefix(string vrcxDbPath)
+    {
+        try
+        {
+            using var conn = new SqliteConnection($"Data Source={vrcxDbPath};Mode=ReadOnly");
+            conn.Open();
+            using var idCmd = conn.CreateCommand();
+            idCmd.CommandText = "SELECT value FROM configs WHERE key = 'config:lastuserloggedin'";
+            var tables = new List<string>();
+            using (var tableCmd = conn.CreateCommand())
+            {
+                tableCmd.CommandText = "SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'usr%\\_friend\\_log\\_current' ESCAPE '\\'";
+                using var reader = tableCmd.ExecuteReader();
+                while (reader.Read()) tables.Add(reader.GetString(0));
+            }
+            return AccountTablePrefix(idCmd.ExecuteScalar() as string, tables);
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    internal static string? AccountTablePrefix(string? lastUserLoggedIn, IReadOnlyCollection<string> friendLogCurrentTables)
+    {
+        const string suffix = "_friend_log_current";
+        if (!string.IsNullOrEmpty(lastUserLoggedIn) && lastUserLoggedIn.StartsWith("usr_", StringComparison.Ordinal))
+        {
+            string prefix = "usr" + lastUserLoggedIn["usr_".Length..].Replace("-", "", StringComparison.Ordinal);
+            if (friendLogCurrentTables.Contains(prefix + suffix, StringComparer.Ordinal)) return prefix;
+        }
+        return friendLogCurrentTables.Count == 1 ? friendLogCurrentTables.First()[..^suffix.Length] : null;
     }
 
     /// <summary>Mirrors FaceDetectionService.TryCreate/WdTaggerService.TryCreate - a missing
@@ -133,7 +178,7 @@ public class VrcxProfileLookupService
     /// <summary>
     /// Every player this account's own gamelog has ever recorded a resolved user id for - any
     /// instance ever joined, not just current friends. Expands the Tag Faces autocomplete
-    /// beyond "GetFriends" (found via a real report: "Lumiichu" had a resolved id in
+    /// beyond "GetFriends" (found via a real report: someone had a resolved id in
     /// gamelog_join_leave but was never a friend, so friends-only search never found them).
     /// Deduped by user id via SQLite's "bare column alongside MAX() in the same GROUP BY picks
     /// that row's value" behavior (a documented SQLite-specific extension, not standard SQL) -
@@ -232,6 +277,10 @@ public class VrcxProfileLookupService
         }
     }
 
+    /// <summary>Every display name VRCX has seen, current and past, friends and strangers.</summary>
+    public IEnumerable<(string UserId, string Name)> GetAllNamesSeen() =>
+        [.. GetFriends(), .. GetFriendRenameHistory(), .. GetGamelogNameHistory()];
+
     public record NoteAndBio(string? Note, string? Bio);
 
     /// <summary>
@@ -316,6 +365,40 @@ public class VrcxProfileLookupService
         catch
         {
             return result;
+        }
+    }
+
+    /// <summary>Every avatar change VRCX recorded for these people, oldest first per person. VRCX has
+    /// no index on this table, so all people are read in one pass - call it off the UI thread.
+    /// Degrades to empty like the other lookups.</summary>
+    public Dictionary<string, List<AvatarChange>> GetAvatarChanges(IEnumerable<string> vrcUserIds)
+    {
+        var result = vrcUserIds.Distinct().ToDictionary(id => id, _ => new List<AvatarChange>());
+        if (result.Count == 0) return result;
+        try
+        {
+            using var conn = new SqliteConnection($"Data Source={_vrcxDbPath};Mode=ReadOnly");
+            conn.Open();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = $"""
+                SELECT user_id, created_at, avatar_name, current_avatar_image_url, previous_current_avatar_image_url
+                FROM "{FeedAvatarTable}" WHERE user_id IN (SELECT value FROM json_each(@ids))
+                ORDER BY created_at, id
+                """;
+            cmd.Parameters.AddWithValue("@ids", System.Text.Json.JsonSerializer.Serialize(result.Keys));
+            using var reader = cmd.ExecuteReader();
+            while (reader.Read())
+            {
+                if (!DateTimeOffset.TryParse(reader.GetString(1), System.Globalization.CultureInfo.InvariantCulture,
+                        System.Globalization.DateTimeStyles.AssumeUniversal, out var at)) continue;
+                string? Text(int i) => reader.IsDBNull(i) ? null : reader.GetString(i);
+                result[reader.GetString(0)].Add(new AvatarChange(at.UtcDateTime, Text(2), Text(3), Text(4)));
+            }
+            return result;
+        }
+        catch
+        {
+            return [];
         }
     }
 

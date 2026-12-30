@@ -1,0 +1,162 @@
+<Window x:Class="VrcPhotoManager.Views.BestPhotosWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Best photos" Width="1300" Height="860" WindowStartupLocation="CenterOwner" WindowState="Maximized"
+        PreviewKeyDown="Window_PreviewKeyDown">
+    <Window.Resources>
+        <BooleanToVisibilityConverter x:Key="BoolToVis" />
+        <DataTemplate x:Key="PickRow">
+            <ItemsControl ItemsSource="{Binding}" Focusable="False">
+                <ItemsControl.ItemsPanel>
+                    <ItemsPanelTemplate><StackPanel Orientation="Horizontal" /></ItemsPanelTemplate>
+                </ItemsControl.ItemsPanel>
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                        <Border Margin="4" Padding="4" BorderThickness="2" CornerRadius="3" Cursor="Hand" Background="Transparent"
+                                MouseLeftButtonUp="PickItem_Click" MouseRightButtonUp="Enlarge_Click" ToolTip="{Binding Tip}">
+                            <Border.Style>
+                                <Style TargetType="Border">
+                                    <Setter Property="BorderBrush" Value="Gold" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding Included}" Value="False">
+                                            <Setter Property="BorderBrush" Value="Transparent" />
+                                            <Setter Property="Opacity" Value="0.35" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Border.Style>
+                            <StackPanel>
+                                <StackPanel Orientation="Horizontal">
+                                    <Image Source="{Binding Photo.Thumbnail}" Width="280" Height="158" Stretch="Uniform" />
+                                    <Image x:Name="KeptImage" Source="{Binding KeptInstead.Thumbnail}" Width="280" Height="158" Stretch="Uniform" Margin="6,0,0,0"
+                                           Visibility="{Binding HasKept, Converter={StaticResource BoolToVis}}" />
+                                </StackPanel>
+                                <TextBlock Text="{Binding Caption}" MaxWidth="{Binding CaptionWidth}" TextWrapping="Wrap" Margin="0,3,0,0" FontSize="11"
+                                           Height="30" TextTrimming="CharacterEllipsis" HorizontalAlignment="Left" />
+                            </StackPanel>
+                        </Border>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+        </DataTemplate>
+        <!-- Rows are created only when scrolled to: these lists can hold thousands of photos. -->
+        <Style x:Key="PickList" TargetType="ItemsControl">
+            <Setter Property="ItemTemplate" Value="{StaticResource PickRow}" />
+            <Setter Property="VirtualizingPanel.IsVirtualizing" Value="True" />
+            <Setter Property="VirtualizingPanel.VirtualizationMode" Value="Recycling" />
+            <Setter Property="VirtualizingPanel.ScrollUnit" Value="Pixel" />
+            <Setter Property="ItemsPanel">
+                <Setter.Value><ItemsPanelTemplate><VirtualizingStackPanel /></ItemsPanelTemplate></Setter.Value>
+            </Setter>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ItemsControl">
+                        <ScrollViewer CanContentScroll="True" Focusable="False" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto">
+                            <ItemsPresenter />
+                        </ScrollViewer>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </Window.Resources>
+    <Grid>
+    <DockPanel Margin="12">
+        <TextBlock x:Name="SummaryText" DockPanel.Dock="Top" FontSize="14" TextWrapping="Wrap" />
+        <TextBlock x:Name="LearningText" DockPanel.Dock="Top" Foreground="Gray" TextWrapping="Wrap" Margin="0,2,0,8" />
+        <CheckBox x:Name="ShowLeftOutBox" DockPanel.Dock="Top" Click="ShowLeftOut_Click" Focusable="False" Margin="0,0,0,8" Visibility="Collapsed"
+                  ToolTip="Photos you left out earlier. Click one to put it back." />
+        <DockPanel x:Name="MeasurePanel" DockPanel.Dock="Top" Margin="0,0,0,8" Visibility="Collapsed">
+            <Button x:Name="MeasureButton" DockPanel.Dock="Right" Click="Measure_Click" Focusable="False" Padding="14,5" Margin="8,0,0,0" />
+            <TextBlock x:Name="MeasureText" DockPanel.Dock="Top" TextWrapping="Wrap" />
+            <ProgressBar x:Name="MeasureProgress" Height="6" Margin="0,4,0,0" Visibility="Hidden" />
+        </DockPanel>
+        <TabControl x:Name="Tabs" SelectionChanged="Tabs_SelectionChanged">
+            <TabItem x:Name="ChooseTab" Header="Choose">
+                <DockPanel Margin="8">
+                    <TextBlock x:Name="ChooseText" DockPanel.Dock="Top" TextWrapping="Wrap" Margin="0,0,0,6" />
+                    <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,8,0,0">
+                        <Button x:Name="KeepButton" Content="Keep marked (Enter)" Click="Keep_Click" Focusable="False" Padding="16,6" Margin="0,0,8,0" />
+                        <Button x:Name="NoneButton" Content="Keep none (N)" Click="None_Click" Focusable="False" Padding="16,6" Margin="0,0,24,0"
+                                ToolTip="None of these is worth uploading. Files on this PC stay where they are." />
+                        <Button x:Name="SkipButton" Content="Skip (Space)" Click="Skip_Click" Focusable="False" Padding="12,6" Margin="0,0,8,0"
+                                ToolTip="Leave it to the automatic pick for now." />
+                        <Button x:Name="LargeButton" Content="View large (L)" Click="LargeButton_Click" Focusable="False" Padding="12,6" Margin="0,0,8,0"
+                                ToolTip="Flip between the shots at full size and choose there." />
+                        <Button x:Name="BackButton" Content="Back (Backspace)" Click="Back_Click" Focusable="False" Padding="12,6"
+                                ToolTip="Go back one and undo what you chose there." />
+                    </StackPanel>
+                    <Grid>
+                        <ItemsControl x:Name="ChoicePhotos" Focusable="False">
+                            <ItemsControl.ItemsPanel>
+                                <ItemsPanelTemplate><UniformGrid /></ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Border Margin="5" BorderThickness="4" CornerRadius="3" Cursor="Hand" Background="Transparent"
+                                            MouseLeftButtonUp="ChoicePhoto_Click" MouseRightButtonUp="Enlarge_Click">
+                                        <Border.Style>
+                                            <Style TargetType="Border">
+                                                <Setter Property="BorderBrush" Value="Transparent" />
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding Included}" Value="True">
+                                                        <Setter Property="BorderBrush" Value="Gold" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </Border.Style>
+                                        <DockPanel>
+                                            <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,3">
+                                                <TextBlock Text="{Binding Caption}" VerticalAlignment="Center" />
+                                                <Button Content="Large" Click="EnlargeButton_Click" Focusable="False" Padding="8,1" Margin="10,0,0,0" />
+                                            </StackPanel>
+                                            <Image Source="{Binding Picture}" Stretch="Uniform" />
+                                        </DockPanel>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                        <TextBlock x:Name="ChooseDoneText" HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="16" TextAlignment="Center" />
+                    </Grid>
+                </DockPanel>
+            </TabItem>
+            <TabItem x:Name="UploadTab" Header="Upload">
+                <DockPanel Margin="8">
+                    <DockPanel DockPanel.Dock="Top" Margin="0,0,0,6">
+                        <Button x:Name="UploadNowButton" DockPanel.Dock="Right" Click="UploadNow_Click" Padding="14,5" Margin="8,0,0,0" FontWeight="Bold"
+                                ToolTip="Closes this window and uploads these photos to VRCDN." />
+                        <Button x:Name="SelectUploadsButton" DockPanel.Dock="Right" Click="SelectUploads_Click" Padding="14,5" Margin="8,0,0,0" Content="Only select them"
+                                ToolTip="Closes this window with these photos selected, so you can check them before you upload." />
+                        <TextBox x:Name="UploadCountBox" DockPanel.Dock="Right" Width="60" VerticalContentAlignment="Center" TextChanged="UploadCount_Changed"
+                                 ToolTip="How many photos to take, from the top of the list." />
+                        <TextBlock DockPanel.Dock="Right" Text="Take the best" VerticalAlignment="Center" Margin="12,0,6,0" />
+                        <TextBlock x:Name="UploadText" TextWrapping="Wrap" VerticalAlignment="Center" />
+                    </DockPanel>
+                    <ItemsControl x:Name="UploadList" Style="{StaticResource PickList}" Focusable="False" />
+                </DockPanel>
+            </TabItem>
+            <TabItem x:Name="RepeatsTab" Header="Repeats on VRCDN">
+                <DockPanel Margin="8">
+                    <DockPanel DockPanel.Dock="Top" Margin="0,0,0,6">
+                        <Button x:Name="RemoveNowButton" DockPanel.Dock="Right" Click="RemoveNow_Click" Padding="14,5" Margin="8,0,0,0" FontWeight="Bold"
+                                ToolTip="Closes this window and removes these photos from VRCDN, after one more question. The files on this PC stay." />
+                        <Button x:Name="SelectRepeatsButton" DockPanel.Dock="Right" Click="SelectRepeats_Click" Padding="14,5" Margin="8,0,0,0" Content="Only select them"
+                                ToolTip="Closes this window with these photos selected, so you can check them before you remove them." />
+                        <StackPanel VerticalAlignment="Center">
+                            <TextBlock x:Name="RepeatsText" TextWrapping="Wrap" />
+                            <TextBlock x:Name="RepeatsLater" TextWrapping="Wrap" Foreground="Gray" />
+                        </StackPanel>
+                    </DockPanel>
+                    <ItemsControl x:Name="RepeatsList" Style="{StaticResource PickList}" Focusable="False" />
+                </DockPanel>
+            </TabItem>
+        </TabControl>
+    </DockPanel>
+    <Border x:Name="LargeView" Background="#F0101010" Visibility="Collapsed" Cursor="Hand" MouseUp="LargeView_Click">
+        <DockPanel Margin="16">
+            <TextBlock x:Name="LargeCaption" DockPanel.Dock="Bottom" Foreground="White" TextAlignment="Center" TextWrapping="Wrap" Margin="0,8,0,0" />
+            <TextBlock x:Name="LargeState" DockPanel.Dock="Bottom" FontSize="18" HorizontalAlignment="Center" Margin="0,8,0,0" />
+            <Image x:Name="LargeImage" Stretch="Uniform" />
+        </DockPanel>
+    </Border>
+    </Grid>
+</Window>

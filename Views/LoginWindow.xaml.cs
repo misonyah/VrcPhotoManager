@@ -1,4 +1,7 @@
+using System.IO;
 using System.Windows;
+using Microsoft.Web.WebView2.Core;
+using VrcPhotoManager.Services;
 
 namespace VrcPhotoManager.Views;
 
@@ -37,6 +40,11 @@ namespace VrcPhotoManager.Views;
 /// all - see TrySilentLoginAsync. Only falls back to an actual visible login when the Patreon
 /// session itself is also gone (the flow lands on a real login form and just sits there,
 /// caught by the timeout in TrySilentLoginAsync).
+///
+/// 2026-12-24: silent mode never got past id.vrcdn.live's own sign-in page, because that page's
+/// session ends with the browser and it waits for a click on "Sign-in with Patreon". The flow now
+/// follows that link once when a Patreon session is saved. It never acts on Patreon's own pages.
+/// The browser profile also moved from beside the exe (one per build) to the app's data folder.
 /// </summary>
 public partial class LoginWindow : Window
 {
@@ -46,6 +54,8 @@ public partial class LoginWindow : Window
 
     private bool _checking;
     private bool _retried;
+    private bool _patreonClicked;
+    private bool _lastPageLoaded;
     private readonly bool _silent;
     private readonly TaskCompletionSource<string?>? _silentCompletion;
 
@@ -76,22 +86,23 @@ public partial class LoginWindow : Window
     }
 
     /// <summary>Attempts to refresh the VRCDN session with no visible UI - see the class doc
-    /// comment's "Silent mode" section. Returns null (never throws) if the underlying Patreon
-    /// session is also gone, or on any other failure - the caller's only recourse at that point
-    /// is an interactive LoginWindow.</summary>
-    public static async Task<string?> TrySilentLoginAsync(TimeSpan? timeout = null)
+    /// comment's "Silent mode" section. Never throws. The cookie is null on any failure; NeedsUser
+    /// is then true when the flow stopped on a sign-in or approval page, so an interactive
+    /// LoginWindow would help (unlike, say, being offline).</summary>
+    public static async Task<(string? Cookie, bool NeedsUser)> TrySilentLoginAsync(TimeSpan? timeout = null)
     {
         var window = new LoginWindow(silent: true);
         window.Show();
         try
         {
             var completed = window._silentCompletion!.Task;
-            var winner = await Task.WhenAny(completed, Task.Delay(timeout ?? TimeSpan.FromSeconds(20)));
-            return winner == completed ? await completed : null;
+            var winner = await Task.WhenAny(completed, Task.Delay(timeout ?? TimeSpan.FromSeconds(30)));
+            if (winner == completed) return (await completed, false);
+            return (null, window._lastPageLoaded && VrcdnLoginFlow.NeedsUser(window.Browser.CoreWebView2?.Source ?? ""));
         }
         catch
         {
-            return null;
+            return (null, false);
         }
         finally
         {
@@ -103,7 +114,11 @@ public partial class LoginWindow : Window
     {
         try
         {
-            await Browser.EnsureCoreWebView2Async();
+            string shared = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "VrcdnManager", "WebView2");
+            string beside = Environment.ProcessPath + ".WebView2";
+            await Task.Run(() => VrcdnLoginFlow.SeedProfile(shared, beside));
+            await Browser.EnsureCoreWebView2Async(await CoreWebView2Environment.CreateAsync(userDataFolder: shared));
         }
         catch (Exception ex)
         {
@@ -117,7 +132,15 @@ public partial class LoginWindow : Window
             return;
         }
 
-        Browser.CoreWebView2.NavigationCompleted += async (_, _) => await OnNavigationCompletedAsync();
+        Browser.CoreWebView2.NavigationCompleted += async (_, e) =>
+        {
+            _lastPageLoaded = e.IsSuccess;
+            if (VrcdnLoginFlow.NeedsUser(Browser.CoreWebView2.Source)) Title = "Log in to VRCDN — sign in or allow access to continue";
+            await OnNavigationCompletedAsync();
+        };
+        // The redirects back from Patreon can take a while with nothing on screen changing, so say
+        // that it is working from the moment a page is left until one that needs the user loads.
+        Browser.CoreWebView2.NavigationStarting += (_, _) => Title = "Log in to VRCDN — please wait...";
         Browser.CoreWebView2.Navigate(TargetUrl);
     }
 
@@ -127,46 +150,54 @@ public partial class LoginWindow : Window
         _checking = true;
         try
         {
-            // A real report: the redirect chain back from Patreon (after clicking Allow) can
-            // sit for a noticeable while with the window looking completely idle - no title
-            // change, no spinner, nothing to suggest it's still working rather than stuck. Set
-            // as soon as any post-click navigation happens, not just once panel.vrcdn.live is
-            // reached, since the Patreon-side leg of the redirect is the slow part being
-            // reported. No-op for the silent/off-screen window (Title is never seen there).
-            if (!_silent) Title = "Log in to VRCDN — finishing sign-in, please wait...";
-
+            // Leave Patreon's pages at once: the next page's event is dropped while _checking is set.
             string currentUrl = Browser.CoreWebView2.Source;
-            if (!currentUrl.StartsWith("https://panel.vrcdn.live", StringComparison.OrdinalIgnoreCase))
-                return; // still mid-flow through id.vrcdn.live / Patreon
-
+            if (!VrcdnLoginFlow.IsVrcdn(currentUrl)) return;
             string pageText = await Browser.CoreWebView2.ExecuteScriptAsync("document.body.innerText");
+            bool patreonSaved = (await Browser.CoreWebView2.CookieManager.GetCookiesAsync("https://www.patreon.com"))
+                .Any(c => c.Name == "session_id");
 
-            if (pageText.Contains("Unable to determine state", StringComparison.OrdinalIgnoreCase))
+            switch (VrcdnLoginFlow.Decide(currentUrl, pageText, patreonSaved, _patreonClicked, _retried))
             {
-                // Confirmed (via live devtools) this is a transient hiccup in panel's own
-                // callback handler, not an actual failed login - the underlying session is
-                // already valid by this point. One silent retry resolves it.
-                if (!_retried)
-                {
+                case LoginStep.ClickPatreon:
+                    _patreonClicked = true;
+                    await Browser.CoreWebView2.ExecuteScriptAsync(
+                        """document.querySelector('a[href*="/Account/ExternalLogin?provider=Patreon"]')?.click()""");
+                    break;
+                case LoginStep.RetryTarget:
+                    // Confirmed (via live devtools) this is a transient hiccup in panel's own
+                    // callback handler, not an actual failed login - the underlying session is
+                    // already valid by this point. One silent retry resolves it.
                     _retried = true;
                     Browser.CoreWebView2.Navigate(TargetUrl);
-                }
-                return;
-            }
-
-            if (pageText.Contains("Logout", StringComparison.OrdinalIgnoreCase))
-            {
-                var cookies = await Browser.CoreWebView2.CookieManager.GetCookiesAsync("https://panel.vrcdn.live");
-                var sessionCookie = cookies.FirstOrDefault(c => c.Name == "PHPSESSID");
-                if (sessionCookie is null) return;
-
-                SessionCookie = sessionCookie.Value;
-                Complete(success: true);
+                    break;
+                case LoginStep.ReadCookie:
+                    var cookies = await Browser.CoreWebView2.CookieManager.GetCookiesAsync("https://panel.vrcdn.live");
+                    if (cookies.FirstOrDefault(c => c.Name == "PHPSESSID") is not { } sessionCookie) return;
+                    await KeepVrcdnSignInAsync();
+                    SessionCookie = sessionCookie.Value;
+                    Complete(success: true);
+                    break;
             }
         }
         finally
         {
             _checking = false;
+        }
+    }
+
+    /// <summary>id.vrcdn.live's own sign-in lives in session cookies, which the browser drops when this
+    /// window closes - and without them Patreon asks the user to press Allow again. Giving them an
+    /// expiry date keeps them in the profile (encrypted by the browser) for the next silent login;
+    /// how long they stay valid is still up to VRCDN.</summary>
+    private async Task KeepVrcdnSignInAsync()
+    {
+        var manager = Browser.CoreWebView2.CookieManager;
+        foreach (var cookie in await manager.GetCookiesAsync("https://id.vrcdn.live"))
+        {
+            if (!cookie.IsSession) continue;
+            cookie.Expires = DateTime.UtcNow.AddYears(1);
+            manager.AddOrUpdateCookie(cookie);
         }
     }
 

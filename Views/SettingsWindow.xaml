@@ -154,6 +154,86 @@
                         </ItemsControl.ItemTemplate>
                     </ItemsControl>
 
+                    <TextBlock Text="Gallery world" FontSize="14" FontWeight="Bold" Margin="0,12,0,4" />
+                    <TextBlock TextWrapping="Wrap" Foreground="Gray" FontSize="11" Margin="0,0,0,8">
+                        What "Update gallery" shows in your VRChat gallery world: uploaded photos in rooms, by year and
+                        then by world. People inside see a change within about 5 minutes.
+                    </TextBlock>
+                    <Grid Margin="0,0,0,6">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="8" />
+                            <ColumnDefinition Width="60" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Text="Max photos per room (1-30):" VerticalAlignment="Center" />
+                        <TextBox x:Name="GalleryMaxPerRoomBox" Grid.Column="2"
+                                 ToolTip="A room in the gallery world has 30 frames; a lower number gives smaller rooms." />
+                    </Grid>
+                    <TextBlock Text="Ratings to include:" Margin="0,0,0,4" />
+                    <WrapPanel x:Name="GalleryRatingsPanel" Margin="0,0,0,8" />
+                    <CheckBox x:Name="GalleryKnownPhotographersCheck" Content="Only photos with a known photographer" Margin="0,0,0,4"
+                              ToolTip="Leaves out photos that would be credited to &quot;?&quot;. Your own photos count as known. To add a photo, set its photographer in Edit Info." />
+                    <CheckBox x:Name="GalleryReviewCheck" Content="Review new photos in VRChat first" Margin="0,0,0,4"
+                              ToolTip="New photos wait in a review room of the gallery world that only you can see, with Approve and Reject buttons. They are online at a secret address while they wait." />
+                    <CheckBox x:Name="GalleryBrightenCheck" Content="Brighten very dark photos" Margin="0,0,0,4"
+                              ToolTip="Only in the gallery world. Files on this PC and on VRCDN stay as they are." />
+                    <CheckBox x:Name="GalleryAfterUploadsCheck" Content="Update the gallery by itself" Margin="0,0,0,8"
+                              ToolTip="Publishes the gallery a minute after the last upload or removal. With the review on, new photos still wait for your approval." />
+                    <TextBlock Text="Gallery world ID (wrld_…), to take over what you remove, approve or reject inside the world:" TextWrapping="Wrap" Margin="0,0,0,4" />
+                    <TextBox x:Name="GalleryWorldIdBox" Margin="0,0,0,8" ToolTip="On the world's page on vrchat.com. Works while VRChat runs on this PC. Empty: off." />
+                    <CheckBox x:Name="GalleryCreditsCheck" Content="Show photographer names and captions" Margin="0,0,0,8"
+                              ToolTip="Puts the photographer's display name on photos taken by someone else, and your captions. The lists that hold them can be opened by anyone who has their address." />
+                    <CheckBox x:Name="GalleryVideosCheck" Content="Room videos on Cloudflare R2 (sharp photos, one short video per room)" Margin="0,0,0,4" />
+                    <StackPanel Margin="20,0,0,8">
+                        <TextBlock TextWrapping="Wrap" Foreground="Gray" FontSize="11" Margin="0,0,0,8">
+                            Every photo is one frame, and the world jumps to the frame it needs. Needs ffmpeg, a Cloudflare R2
+                            bucket with a custom domain, and an R2 API token that may read and write objects in that one bucket.
+                            Visitors must have "Allow Untrusted URLs" on in VRChat. Anyone who has a video's address can open it.
+                        </TextBlock>
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="8" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <Grid.RowDefinitions>
+                                <RowDefinition /><RowDefinition /><RowDefinition /><RowDefinition /><RowDefinition /><RowDefinition /><RowDefinition />
+                            </Grid.RowDefinitions>
+                            <TextBlock Text="Account ID:" VerticalAlignment="Center" />
+                            <TextBox x:Name="R2AccountBox" Grid.Column="2" Margin="0,0,0,4"
+                                     ToolTip="On the R2 overview page. The bucket's S3 API address works too." />
+                            <TextBlock Grid.Row="1" Text="Bucket:" VerticalAlignment="Center" />
+                            <TextBox x:Name="R2BucketBox" Grid.Row="1" Grid.Column="2" Margin="0,0,0,4" />
+                            <TextBlock Grid.Row="2" Text="Public address:" VerticalAlignment="Center" />
+                            <TextBox x:Name="R2PublicUrlBox" Grid.Row="2" Grid.Column="2" Margin="0,0,0,4"
+                                     ToolTip="The bucket's custom domain, like https://photos.example.com" />
+                            <TextBlock Grid.Row="3" Text="Access key ID:" VerticalAlignment="Center" />
+                            <PasswordBox x:Name="R2AccessKeyBox" Grid.Row="3" Grid.Column="2" Margin="0,0,0,4"
+                                         ToolTip="Shown once by Cloudflare when you create the token. Saved encrypted for your Windows account." />
+                            <TextBlock Grid.Row="4" Text="Secret access key:" VerticalAlignment="Center" />
+                            <PasswordBox x:Name="R2SecretKeyBox" Grid.Row="4" Grid.Column="2" Margin="0,0,0,4"
+                                         ToolTip="Shown once by Cloudflare when you create the token. Saved encrypted for your Windows account." />
+                            <TextBlock Grid.Row="5" Text="ffmpeg.exe:" VerticalAlignment="Center" />
+                            <DockPanel Grid.Row="5" Grid.Column="2" Margin="0,0,0,4">
+                                <Button DockPanel.Dock="Right" Content="Browse..." Padding="8,2" Margin="8,0,0,0" Click="BrowseFfmpeg_Click" />
+                                <TextBox x:Name="FfmpegPathBox" VerticalContentAlignment="Center" ToolTip="Leave empty to use the ffmpeg on PATH." />
+                            </DockPanel>
+                            <TextBlock Grid.Row="6" Text="Quality (CRF, 16-32):" VerticalAlignment="Center" />
+                            <TextBox x:Name="GalleryVideoCrfBox" Grid.Row="6" Grid.Column="2" Width="60" HorizontalAlignment="Left" Margin="0,0,0,4"
+                                     ToolTip="Lower is sharper and bigger. 24 is about 10 MB for 30 photos. A change makes every video again." />
+                        </Grid>
+                        <WrapPanel>
+                            <Button x:Name="TestR2Button" Content="Test connection" Padding="8,4" Margin="0,0,8,0" Click="TestR2Button_Click"
+                                    ToolTip="Stores a tiny file, reads it at the public address and deletes it." />
+                            <Button x:Name="RemoveR2KeyButton" Content="Remove saved key" Padding="8,4" Margin="0,0,12,0" Click="RemoveR2KeyButton_Click" />
+                            <TextBlock VerticalAlignment="Center">
+                                <Hyperlink Click="CreateR2TokenLink_Click">Create an R2 API token at Cloudflare...</Hyperlink>
+                            </TextBlock>
+                        </WrapPanel>
+                        <TextBlock x:Name="R2StatusText" TextWrapping="Wrap" Foreground="Gray" FontSize="11" Margin="0,4,0,0" />
+                    </StackPanel>
+                    <TextBlock x:Name="GalleryPreviewText" TextWrapping="Wrap" Foreground="Gray" FontSize="11" Margin="0,0,0,12" />
+
                     <TextBlock Text="VRCDN Photo Index (for a Udon world script)" FontSize="14" FontWeight="Bold" Margin="0,12,0,4" />
                     <TextBlock TextWrapping="Wrap" Foreground="Gray" FontSize="11" Margin="0,0,0,8">
                         "Update VRCDN Index" (main window) publishes a list of every currently-uploaded
@@ -231,6 +311,34 @@
                                    Width="52" Margin="4,0,0,0" VerticalAlignment="Center" />
                         <Slider x:Name="DiscordCacheSizeLimitSlider" Minimum="1" Maximum="50" TickFrequency="1" IsSnapToTickEnabled="True" />
                     </DockPanel>
+
+                    <Expander Header="Advanced" IsExpanded="False">
+                        <StackPanel Margin="0,8,0,0">
+                            <TextBlock Text="Photos of me (for your own build of the gallery world)" FontWeight="Bold" />
+                            <TextBlock TextWrapping="Wrap" Foreground="Gray" FontSize="11" Margin="0,4,0,8">
+                                Saves gallery_people.json, which lets the world show a visitor the photos they are tagged in. Lists everyone
+                                with a confirmed face tag, with their current and past display names as salted hashes. Keep
+                                the file private: it holds the salt, so anyone who has it can check whether a name they
+                                guess is in it, and who was photographed with whom.
+                            </TextBlock>
+                            <StackPanel Orientation="Horizontal" Margin="0,0,0,12"
+                                        ToolTip="More rounds make guessing names slower, and the visitor's own lookup in the world too.">
+                                <TextBlock Text="Hash rounds:" VerticalAlignment="Center" Margin="0,0,8,0" />
+                                <TextBox x:Name="GalleryPeopleIterationsBox" Width="80" />
+                                <Button x:Name="SavePeopleFileButton" Content="Save people file…" Padding="8,2" Margin="12,0,0,0" Click="SavePeopleFileButton_Click" />
+                            </StackPanel>
+
+                            <CheckBox x:Name="McpHttpCheck" Content="Let Claude connect to this app directly" />
+                            <TextBlock TextWrapping="Wrap" Foreground="Gray" FontSize="11" Margin="20,4,0,8">
+                                All Claude sessions then share this open app, instead of each starting a background
+                                process of its own. Reachable from this PC only, and only with a secret key. The setup
+                                command contains that key: run it once in a terminal, and don't share it.
+                            </TextBlock>
+                            <Button x:Name="CopyMcpSetupButton" Content="Copy setup command" HorizontalAlignment="Left"
+                                    Margin="20,0,0,12" Padding="8,2" Click="CopyMcpSetupButton_Click"
+                                    IsEnabled="{Binding ElementName=McpHttpCheck, Path=IsChecked}" />
+                        </StackPanel>
+                    </Expander>
                 </StackPanel>
             </TabItem>
 
@@ -350,7 +458,7 @@
         </ScrollViewer>
 
         <TextBlock Grid.Row="1" TextWrapping="Wrap" Foreground="Gray" FontSize="11" Margin="0,12,0,12">
-            Changes take effect the next time you start VRC Photo Manager.
+            Changes work right away. Only a new model folder (Models tab) needs a restart of the app.
         </TextBlock>
 
         <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Right">

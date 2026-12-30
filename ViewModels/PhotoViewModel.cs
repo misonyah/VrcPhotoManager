@@ -30,22 +30,94 @@ public class PhotoViewModel : INotifyPropertyChanged
     /// null to clear it back to unclassified.</summary>
     public ICommand SetRatingCommand { get; }
 
+    /// <summary>Right-click "Sharing" submenu - CommandParameter is SharePolicy.Ok, SharePolicy.Never,
+    /// or null for no decision.</summary>
+    public ICommand SetShareDecisionCommand { get; }
+    public ICommand PutBackInGalleryCommand { get; }
+
     public PhotoViewModel(Photo model, PhotoRepository repo, LibraryRepository libraries)
     {
         Model = model;
         _repo = repo;
         _libraries = libraries;
-        SetRatingCommand = new RelayCommand<string>(rating =>
-        {
-            Model.Rating = rating;
-            _repo.SetRating(Model.Id, rating);
-            NotifyRatingChanged();
-        });
+        SetRatingCommand = new RelayCommand<string>(SetRating);
+        SetShareDecisionCommand = new RelayCommand<string>(SetShareDecision);
+        PutBackInGalleryCommand = new RelayCommand<object>(_ => PutBackInGallery());
     }
 
     public string? FileName => Model.FileName;
     public string? Rating => Model.Rating;
+    public string? ShareDecision => Model.ShareDecision;
+    /// <summary>Why this photo may not go to VRCDN or the gallery, or null when it may.</summary>
+    public string? BlockReason => SharePolicy.BlockReason(Model);
+    public bool IsNeverShare => Model.ShareDecision == SharePolicy.Never;
+    public bool IsOkToShare => Model.ShareDecision == SharePolicy.Ok;
+
+    public void SetRating(string? rating)
+    {
+        Model.Rating = rating;
+        Model.RatingByUser = rating is not null;
+        _repo.SetRating(Model.Id, rating);
+        NotifyRatingChanged();
+    }
+
+    public void SetShareDecision(string? decision)
+    {
+        Model.ShareDecision = decision;
+        _repo.SetShareDecision(Model.Id, decision);
+        OnPropertyChanged(nameof(ShareDecision));
+        OnPropertyChanged(nameof(BlockReason));
+        OnPropertyChanged(nameof(IsNeverShare));
+        OnPropertyChanged(nameof(IsOkToShare));
+    }
+
+    /// <summary>"Removed from the gallery, 28 Dec 2026 21:04", "Rejected in VRChat, ..." or null.</summary>
+    public string? OutOfGalleryText => Model.RemovedInVrChatAt is { } removed ? $"Removed from the gallery, {Local(removed)}"
+        : Model.RejectedInVrChatAt is { } rejected ? $"Rejected in VRChat, {Local(rejected)}" : null;
+
+    private static string Local(DateTime utc) => $"{DateTime.SpecifyKind(utc, DateTimeKind.Utc).ToLocalTime():d MMM yyyy HH:mm}";
+
+    /// <summary>Counts as approved, so the photo doesn't go through the review room again.</summary>
+    private void PutBackInGallery()
+    {
+        var now = DateTime.UtcNow;
+        _repo.SetGalleryDecision([Model.Id], Services.Gallery.GalleryDecision.Approve, now);
+        ShowGalleryDecision(Services.Gallery.GalleryDecision.Approve, now);
+    }
+
+    /// <summary>Shows a decision that is in the database already.</summary>
+    public void ShowGalleryDecision(Services.Gallery.GalleryDecision decision, DateTime utc)
+    {
+        Model.RemovedInVrChatAt = decision == Services.Gallery.GalleryDecision.Remove ? utc : null;
+        Model.RejectedInVrChatAt = decision == Services.Gallery.GalleryDecision.Reject ? utc : null;
+        Model.GalleryApprovedAt = decision == Services.Gallery.GalleryDecision.Approve ? utc : null;
+        OnPropertyChanged(nameof(OutOfGalleryText));
+        OnPropertyChanged(nameof(CanTakeOutOfGallery));
+    }
+
     public string? AvatarType => Model.AvatarType;
+
+    private IReadOnlyList<Services.WornAvatar> _wornAvatars = [];
+    /// <summary>What the tagged people wore according to VRCX (see MainViewModel.WornAvatars.cs).</summary>
+    public IReadOnlyList<Services.WornAvatar> WornAvatars
+    {
+        get => _wornAvatars;
+        set
+        {
+            if (_wornAvatars.SequenceEqual(value)) return;
+            _wornAvatars = value;
+            NotifyAvatarTypeChanged();
+        }
+    }
+
+    /// <summary>VRCX's record beats the classifier's guess when there is one.</summary>
+    public string? AvatarLabel => _wornAvatars.Count > 0
+        ? string.Join(", ", _wornAvatars.Select(w => w.Name).Distinct())
+        : AvatarType;
+
+    public string? AvatarTooltip => _wornAvatars.Count > 0
+        ? string.Join("\n", _wornAvatars.Select(w => $"{w.Person}: {w.Name}")) + "\n(from VRCX's avatar history)"
+        : AvatarType;
     public RemoteStatus RemoteStatus => Model.RemoteStatus;
     public string? RemoteUrl => Model.RemoteUrl;
     public string? UploadCropMode => Model.UploadCropMode;
@@ -411,6 +483,46 @@ public class PhotoViewModel : INotifyPropertyChanged
         OnPropertyChanged(nameof(DiscordGuildIcon));
     }
 
+    private bool _isInGallery;
+
+    /// <summary>In the last published gallery - shown as a small gallery mark beside the cloud badge.</summary>
+    public bool IsInGallery
+    {
+        get => _isInGallery;
+        set
+        {
+            if (_isInGallery == value) return;
+            _isInGallery = value;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(CanTakeOutOfGallery));
+        }
+    }
+
+    public bool CanTakeOutOfGallery => IsInGallery && OutOfGalleryText is null;
+
+    private string? _galleryNote;
+
+    /// <summary>For the cloud badge: that the photo is online, and whether the gallery has it or why not.</summary>
+    public string CloudTip => "On VRCDN. Click to copy the address." + (_galleryNote is null ? "" : "\n" + _galleryNote);
+
+    /// <summary>Takes over whether the gallery shows this photo. changes: null without a gallery.</summary>
+    public void ShowGalleryPlace(Services.Gallery.Dynamic.GalleryChanges? changes)
+    {
+        string? id = Model.RemoteId, note = null;
+        IsInGallery = id is not null && changes is not null && changes.Shown.Contains(id);
+        if (id is not null && changes is not null)
+            note = OutOfGalleryText is { } decided ? decided
+                : changes.ToRemove.Contains(id) ? "In the gallery until its next update" + (changes.LeftOut.TryGetValue(id, out string? why) ? $": {why}." : ".")
+                : IsInGallery ? "In the gallery."
+                : changes.Waiting.Contains(id) ? "Waits for your approval in the gallery's review room."
+                : changes.ToAdd.Contains(id) ? "In the gallery after its next update."
+                : changes.LeftOut.TryGetValue(id, out string? reason) ? $"Not in the gallery: {reason}."
+                : BlockReason is { } blocked ? $"Not in the gallery: {blocked}" : null;
+        if (note == _galleryNote) return;
+        _galleryNote = note;
+        OnPropertyChanged(nameof(CloudTip));
+    }
+
     public void RefreshStatus()
     {
         OnPropertyChanged(nameof(RemoteStatus));
@@ -426,9 +538,18 @@ public class PhotoViewModel : INotifyPropertyChanged
         OnPropertyChanged(nameof(HasPendingCropEdit));
     }
 
-    public void NotifyRatingChanged() => OnPropertyChanged(nameof(Rating));
+    public void NotifyRatingChanged()
+    {
+        OnPropertyChanged(nameof(Rating));
+        OnPropertyChanged(nameof(BlockReason));
+    }
 
-    public void NotifyAvatarTypeChanged() => OnPropertyChanged(nameof(AvatarType));
+    public void NotifyAvatarTypeChanged()
+    {
+        OnPropertyChanged(nameof(AvatarType));
+        OnPropertyChanged(nameof(AvatarLabel));
+        OnPropertyChanged(nameof(AvatarTooltip));
+    }
 
     public void NotifyMetadataChanged()
     {

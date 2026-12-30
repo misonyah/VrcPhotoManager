@@ -531,7 +531,7 @@ public partial class TagFacesWindow : Window
     /// Flags a manually-created person (typed by name before their VRC identity was known)
     /// whose name matches someone VRCX already knows, so Tag Faces can offer to merge them
     /// instead of leaving two separate person rows for the same human floating around forever
-    /// (found via a real report: "Lumiichu" and "Lumiichu (manual)" both showing up). Uses
+    /// (found via a real report: "Alice" and "Alice (manual)" both showing up). Uses
     /// exact match after FuzzyNameSearch.Normalize (stylized-Unicode-tolerant, but NOT loose
     /// substring containment like the search box's own matching) deliberately - a false-
     /// positive merge suggestion accepted by the user would actually corrupt data by fusing
@@ -1227,7 +1227,7 @@ public partial class TagFacesWindow : Window
             // of this guard assumed both sides went null and compared them as if that were the
             // same "already listed above" match, which silently hid EVERY manual person whenever
             // the photo had any unresolved player - confirmed live: this created two separate
-            // "Lumiichu" person records because the first was invisible when the second was
+            // "Alice" person records because the first was invisible when the second was
             // typed. The explicit `is not null` below is what actually prevents that, regardless
             // of which sentinel PhotoPlayer.UserId turns out to use.
             if (person.VrcUserId is not null && (_photoPlayers.Any(p => p.UserId == person.VrcUserId)

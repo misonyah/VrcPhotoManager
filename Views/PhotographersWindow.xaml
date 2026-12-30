@@ -1,0 +1,47 @@
+<Window x:Class="VrcPhotoManager.Views.PhotographersWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Photographers" Width="620" Height="460">
+    <DockPanel Margin="12">
+        <TextBlock DockPanel.Dock="Top" TextWrapping="Wrap" Foreground="Gray" FontSize="11" Margin="0,0,0,8">
+            Photos in your enabled libraries. "Gallery world" is the last exported layout. "Unknown" means the file doesn't say
+            who took it: right-click a photo and choose "Edit Info…" to set the photographer.
+        </TextBlock>
+        <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,8,0,0">
+            <TextBlock x:Name="SummaryText" VerticalAlignment="Center" Foreground="Gray" Margin="0,0,12,0" />
+            <Button Content="Close" Click="Close_Click" Padding="10,4" IsCancel="True" />
+        </StackPanel>
+        <ListView x:Name="PhotographersList" SelectionMode="Single">
+            <ListView.Resources>
+                <Style x:Key="Number" TargetType="TextBlock">
+                    <Setter Property="HorizontalAlignment" Value="Right" />
+                </Style>
+            </ListView.Resources>
+            <ListView.ItemContainerStyle>
+                <Style TargetType="ListViewItem">
+                    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                </Style>
+            </ListView.ItemContainerStyle>
+            <ListView.View>
+                <GridView>
+                    <GridViewColumn Header="Photographer" Width="270" DisplayMemberBinding="{Binding Name}" />
+                    <GridViewColumn Header="Library" Width="90">
+                        <GridViewColumn.CellTemplate>
+                            <DataTemplate><TextBlock Text="{Binding Library}" Style="{StaticResource Number}" /></DataTemplate>
+                        </GridViewColumn.CellTemplate>
+                    </GridViewColumn>
+                    <GridViewColumn Header="On VRCDN" Width="90">
+                        <GridViewColumn.CellTemplate>
+                            <DataTemplate><TextBlock Text="{Binding Uploaded}" Style="{StaticResource Number}" /></DataTemplate>
+                        </GridViewColumn.CellTemplate>
+                    </GridViewColumn>
+                    <GridViewColumn Header="Gallery world" Width="100">
+                        <GridViewColumn.CellTemplate>
+                            <DataTemplate><TextBlock Text="{Binding InGallery}" Style="{StaticResource Number}" /></DataTemplate>
+                        </GridViewColumn.CellTemplate>
+                    </GridViewColumn>
+                </GridView>
+            </ListView.View>
+        </ListView>
+    </DockPanel>
+</Window>

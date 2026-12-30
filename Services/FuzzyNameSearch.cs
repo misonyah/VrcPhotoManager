@@ -17,7 +17,7 @@ namespace VrcPhotoManager.Services;
 /// - Latin small capitals (Phonetic/IPA Extensions block) have NO Unicode decomposition
 ///   mapping, so NFKD doesn't touch them - needs a manual table.
 /// - A handful of Cyrillic/Greek letters are visually near-identical to a single Latin letter
-///   and get used the same way (found live: a friend named "Вathsalts" uses Cyrillic В, not
+///   and get used the same way (found live; for example "Вlueberry" with Cyrillic В, not
 ///   Latin B) - mapped by visual resemblance, not the Unicode character's actual name (e.g.
 ///   Cyrillic 'р', named CYRILLIC SMALL LETTER ER, looks like Latin 'p', not 'r').
 /// - Genuinely different scripts (Japanese, Thai, CJK, etc. - also common in the same survey)

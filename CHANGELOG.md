@@ -1,5 +1,73 @@
 # Changelog
 
+## 1.2.0
+
+### New photos & QR codes
+
+- New photos in your library folders are added without a scan, also those taken while the app was
+  closed. A folder that was never scanned still waits for its first Scan Libraries.
+- New "QR Codes…" window: the codes found in your photos, with their links. New photos are checked
+  by themselves, older ones with a button.
+
+### Selection & filters
+
+- New "Selected only" filter. A photo you deselect while it's on stays visible, dimmed, until the
+  next filter change.
+- A filter change that would hide (and so deselect) selected photos now asks first; Cancel puts the
+  previous filter back. Turning off a library in Settings asks too, and no longer leaves that
+  library's selected photos selected but hidden.
+- The face-match confidence sliders apply when released, not on every step of a drag.
+- The Faces filter gains 2+ to 5+.
+
+### Claude / MCP
+
+- New `--mcp` mode: an MCP server that lets Claude search, select, filter and upload photos in the
+  running app. See "Use it from Claude (MCP)" in the README.
+- Claude can see why a photo is blocked, set ratings and mark photos "Never share", each after a
+  preview. It can't unblock a photo.
+- Settings > General > Advanced > "Let Claude connect to this app directly" (off by default): all
+  Claude sessions share the open app over a local, key-protected connection instead of each
+  starting an `--mcp` process.
+
+### Gallery world
+
+- New "Publish" panel: choose photos, upload, update the gallery, with the next step always spelled out and a switch that updates
+  the gallery by itself after uploads and removals.
+- New gallery for a VRChat world whose rooms, photos and signs all come from what the app publishes, so new photos need no
+  world upload. Photos can be removed, approved or rejected inside VRChat.
+- The photo grid marks what the gallery shows; the cloud badge says why a photo on VRCDN isn't in it. New status filters "In the
+  gallery" and "On VRCDN, not in the gallery".
+- New right-click "Take out of the gallery", on one photo or the whole selection.
+- New "Clean up gallery…": suggests repeats, QR codes, prints, avatar errors and very dark or blurry photos to take out.
+- New "Room videos": sharp photos as one short video per room, uploaded to your own Cloudflare R2 bucket. The R2 key is saved
+  encrypted, and "Test connection" checks the setup. Needs ffmpeg.
+- New "Photographers" window: how many photos each photographer has in the library, on VRCDN and in the gallery world.
+- New "Edit Info…" on photos (one or the whole selection): correct the photographer, world and date the
+  gallery shows, or add a caption. Photographer names and captions go online only when switched on in Settings.
+- "Save people file…" in Settings > General > Advanced writes `gallery_people.json`: who is tagged in which photo, names only as
+  salted hashes, so your own world build can highlight a visitor's photos. A private file: don't share or publish it.
+
+### General
+
+- Suggest a rescan in a dismissible bar above the photo grid when the last library scan is a week
+  or more old (or there has never been one) and new photos can't be noticed by themselves.
+- New "Delete..." on photos (one or the whole selection): moves the files to the Recycle Bin after asking. Photos still on
+  VRCDN are kept. It also removes entries whose file is already gone.
+- Side panel: every button has an icon, and short ones sit two in a row.
+- Shorter right-click menu: rating and sharing are together, and "Copy VRCDN URL" shows only on uploaded photos.
+- Read the photographer and world VRChat itself writes into a screenshot when VRCX's note is missing, and find
+  VRCX's note again in photos edited with Lightroom. The next Scan Library rechecks photos without a photographer once.
+- Block photos that shouldn't be shared (questionable, explicit, unrated or marked "Never share")
+  from uploads, the gallery and the VRCDN index, with a per-photo "OK to share" override.
+- New "Review Ratings": decide photo by photo what may be shared, most doubtful first.
+- Avatar names for tagged friends, taken from VRCX's avatar history, on the badge and in the Avatar
+  filter. No name is shown when VRCX may have missed a change.
+- New "Best Photos": groups near-identical shots into moments, picks the best one (smiles, eyes, faces
+  in frame, sharpness), asks about close calls, and lists what to upload next and which photos on
+  VRCDN are repeats. It learns from your choices once that demonstrably works better.
+- Fix automatic VRCDN re-login, which stopped at VRCDN's sign-in page. It now also runs at startup,
+  and the saved login is shared between versions instead of kept beside each exe.
+
 ## 1.1.0
 
 ### Face detection & matching
