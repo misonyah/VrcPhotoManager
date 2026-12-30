@@ -182,15 +182,15 @@ needed) and adds Start Menu/Desktop shortcuts. **The installer and updates are c
 unsigned**, so Windows SmartScreen will show an "unknown publisher" warning the first time you
 run it — click "More info" → "Run anyway". This is normal for small independently-published
 Windows apps without a paid code-signing certificate. See [CODE_SIGNING.md](CODE_SIGNING.md) for
-this project's **Code signing policy** (applying for [SignPath Foundation](https://signpath.org/)
-- not yet active) and [PRIVACY.md](PRIVACY.md) for what data this app does and doesn't transmit.
+how releases are built and checked, and [PRIVACY.md](PRIVACY.md) for what data this app does and
+doesn't transmit.
 
 The app checks for updates in the background on startup and downloads them automatically;
 a downloaded update is applied the next time you restart the app - no separate updater step.
 
 ### Verifying a release
 
-The installer isn't code-signed yet (see above), but every release since 1.1.0 publishes two
+The installer isn't code-signed (see above), but every release since 1.1.0 publishes two
 free, independently-checkable proofs that what you downloaded is exactly what this repository's
 own CI built - neither requires trusting me, just GitHub's and Sigstore's public infrastructure:
 
@@ -237,7 +237,7 @@ To cut a release:
    itself if it isn't already on the remote).
 4. The Release workflow does the rest - watch the Actions tab, then check the Releases page.
 
-To add code signing later (see the CHANGELOG/commit history for why it's currently skipped):
+To add code signing later (see [CODE_SIGNING.md](CODE_SIGNING.md) for why there is none now):
 add a signing step to `release.yml` before the `vpk pack` step (or pass `--signParams`/
 `--azureTrustedSignFile` directly to `vpk pack`, per [Velopack's signing docs](https://docs.velopack.io/packaging/signing)) -
 nothing else in this workflow needs to change.
