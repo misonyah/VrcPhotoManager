@@ -44,11 +44,13 @@ public static class CaptureTime
         }
     }
 
-    /// <summary>Capture time from the filename, else the file's mtime (Unix seconds) in local time.</summary>
+    /// <summary>Capture time from the filename, else the file's mtime (Photo.Mtime: an OLE Automation date in UTC) in local
+    /// time. Without either, as for a Discord photo (0), 1 January 1970.</summary>
     public static DateTime Resolve(string? localPath, double mtime)
     {
         if (localPath is not null && TryParse(Path.GetFileName(localPath), out var parsed)) return parsed;
-        var local = DateTimeOffset.FromUnixTimeMilliseconds((long)Math.Round(mtime * 1000)).ToLocalTime().DateTime;
+        if (mtime <= 0) return new DateTime(1970, 1, 1);
+        var local = DateTime.SpecifyKind(DateTime.FromOADate(mtime), DateTimeKind.Utc).ToLocalTime();
         return DateTime.SpecifyKind(local, DateTimeKind.Unspecified);
     }
 }

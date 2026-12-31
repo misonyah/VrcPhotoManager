@@ -9,6 +9,9 @@ namespace VrcPhotoManager.Services.Control;
 /// Matches free of any database or UI dependency.</summary>
 public sealed record PhotoCriteria
 {
+    [JsonPropertyName("files"), Description("Only these photos, by file name without folder.")]
+    public string[]? Files { get; init; }
+
     /// <summary>Detected faces in frame. "Group photo" = 2.</summary>
     [JsonPropertyName("faces_min"), Description("Minimum detected faces in frame. A \"group photo\" is faces_min: 2.")]
     public int? FacesMin { get; init; }
@@ -55,7 +58,7 @@ public sealed record PhotoCriteria
 
     [JsonIgnore]
     public bool IsEmpty =>
-        FacesMin is null && FacesMax is null && PeopleInWorldMin is null
+        (Files is null || Files.Length == 0) && FacesMin is null && FacesMax is null && PeopleInWorldMin is null
         && (PlayersRequired is null || PlayersRequired.Length == 0)
         && (PlayersExcluded is null || PlayersExcluded.Length == 0)
         && World is null && TakenAfter is null && TakenBefore is null
@@ -66,6 +69,7 @@ public sealed record PhotoCriteria
     /// required players). excludedPlayerPhotos: photos containing any excluded player.</summary>
     public bool Matches(PhotoFacts f, ISet<long>? requiredPlayerPhotos, ISet<long>? excludedPlayerPhotos)
     {
+        if (Files is { Length: > 0 } files && !files.Contains(f.FileName, StringComparer.OrdinalIgnoreCase)) return false;
         if (FacesMin is int fmin && f.Faces < fmin) return false;
         if (FacesMax is int fmax && f.Faces > fmax) return false;
         if (PeopleInWorldMin is int pmin && f.PeopleInWorld < pmin) return false;

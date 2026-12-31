@@ -64,6 +64,16 @@ public class PhotoCriteriaTests
     }
 
     [Fact]
+    public void Files_MatchByNameOnly()
+    {
+        var c = new PhotoCriteria { Files = ["vrchat_TEST.png", "other.png"] };
+        Assert.False(c.IsEmpty);
+        Assert.True(c.Matches(Photo(), null, null));
+        Assert.False(c.Matches(Photo() with { FileName = "test.png" }, null, null));
+        Assert.True(new PhotoCriteria { Files = [] }.IsEmpty);
+    }
+
+    [Fact]
     public void FacesMin_IsAtLeast()
     {
         var c = new PhotoCriteria { FacesMin = 2 };

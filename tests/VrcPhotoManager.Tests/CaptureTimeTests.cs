@@ -28,9 +28,14 @@ public class CaptureTimeTests
     [Fact]
     public void Resolve_NoParsableName_UsesMtimeAsLocalTime()
     {
-        var expected = DateTimeOffset.FromUnixTimeSeconds(1709324103).ToLocalTime().DateTime;
-        Assert.Equal(expected, CaptureTime.Resolve(null, 1709324103));
+        // the way the library scan stores it: FileInfo.LastWriteTimeUtc.ToOADate()
+        var written = new DateTime(2024, 3, 1, 20, 15, 3, DateTimeKind.Utc);
+        Assert.Equal(written.ToLocalTime(), CaptureTime.Resolve(@"X:\photos\beach.jpg", written.ToOADate()), TimeSpan.FromSeconds(1));
     }
+
+    [Fact]
+    public void Resolve_NoNameAndNoMtime_IsTheUnknownDate() =>
+        Assert.Equal(new DateTime(1970, 1, 1), CaptureTime.Resolve(null, 0));
 
     [Fact]
     public void Resolve_ParsableName_WinsOverMtime()

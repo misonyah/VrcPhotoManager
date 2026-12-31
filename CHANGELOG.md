@@ -10,7 +10,11 @@
 - A gallery world that is already set up needs "Make room for more galleries…" once, and one more world upload. The photos
   that are online stay where they are.
 - An update no longer rewrites lists that didn't change.
-- Claude can list and change the galleries and put photos in them.
+- Claude can list and change the galleries and put photos in them, and can find and select photos by file name.
+
+### Fixed
+
+- Photos without a VRChat file name, like a camera photo, were dated 1 January 1970. They now have the date of the file.
 
 ## 1.2.0
 
