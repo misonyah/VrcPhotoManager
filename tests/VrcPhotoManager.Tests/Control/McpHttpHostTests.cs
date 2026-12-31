@@ -53,7 +53,7 @@ public class McpHttpHostTests
         await using var a = await ConnectAsync(host.Port);
         await using var b = await ConnectAsync(host.Port);
 
-        Assert.Equal(13, (await a.ListToolsAsync()).Count);
+        Assert.Equal(15, (await a.ListToolsAsync()).Count);
         foreach (var client in new[] { a, b })
         {
             var result = await client.CallToolAsync("get_view");

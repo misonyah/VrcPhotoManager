@@ -152,6 +152,8 @@ public static class SettingsKeys
     public const string GalleryCredits = "gallery_manifest_format_version";
     /// <summary>JSON of DynamicState: the dynamic gallery's fixed addresses and what they hold.</summary>
     public const string GalleryDynamicState = "gallery_dynamic_state";
+    /// <summary>JSON of GalleryProfiles: their names, order and default.</summary>
+    public const string GalleryProfiles = "gallery_profiles";
     // gallery_people.json (Settings > General > Advanced) - see GalleryPeople. The salt is a secret:
     // never log it or show it.
     public const string GalleryPeopleIterations = "gallery_people_iterations";

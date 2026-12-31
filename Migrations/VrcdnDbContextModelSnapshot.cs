@@ -615,6 +615,10 @@ namespace VrcPhotoManager.Migrations
                         .HasColumnType("TEXT")
                         .HasColumnName("gallery_approved_at");
 
+                    b.Property<int?>("GalleryProfileMask")
+                        .HasColumnType("INTEGER")
+                        .HasColumnName("gallery_profiles");
+
                     b.Property<int?>("Height")
                         .HasColumnType("INTEGER")
                         .HasColumnName("height");

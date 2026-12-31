@@ -35,11 +35,16 @@ public sealed record DynamicState(
     string BuildingId, IReadOnlyList<int> Courts, GallerySlot? Newest, IReadOnlyList<GallerySlot?> Lists, IReadOnlyList<DynamicFile> Overviews,
     IReadOnlyList<DynamicFile> Files, string VideoPrefix, int NextVideo, IReadOnlyList<DynamicVideo> Videos,
     int Revision, IReadOnlyList<InstanceLayout> Layouts, GallerySlot? ReviewList, IReadOnlyList<DynamicFile> ReviewFiles,
-    IReadOnlyDictionary<long, DateTime>? FirstShown = null)
+    IReadOnlyDictionary<long, DateTime>? FirstShown = null, GallerySlot? ProfileList = null, string? PublishedProfiles = null,
+    IReadOnlyDictionary<int, int>? LastNumbers = null, IReadOnlyDictionary<int, string>? ListKeys = null)
 {
+    /// <summary>List and overview addresses of one profile.</summary>
     public const int ListSlots = 16;
-    public const int FileSlots = 300;
     public const int OverviewSlots = 4;
+    /// <summary>A layout's number says whose it is: profile slot * NumberStep + a number that counts up. So the main gallery
+    /// (slot 0) keeps the numbers and addresses it had before there were profiles.</summary>
+    public const int NumberStep = 1_000_000;
+    public const int FileSlots = 600;
     /// <summary>Two files with the photos waiting for approval, written in turn.</summary>
     public const int ReviewSlots = 2;
     /// <summary>Numbered video addresses built into the world.</summary>
@@ -47,29 +52,54 @@ public sealed record DynamicState(
     public static readonly TimeSpan LayoutLife = TimeSpan.FromDays(7);
 
     [JsonIgnore] public GalleryBuilding Building => new(Courts);
-    [JsonIgnore] public int MissingSlots => (Newest is null ? 1 : 0) + (ReviewList is null ? 1 : 0) + Lists.Count(l => l is null)
+    [JsonIgnore] public int MissingSlots => (Newest is null ? 1 : 0) + (ReviewList is null ? 1 : 0) + (ProfileSlots > 1 && ProfileList is null ? 1 : 0) + Lists.Count(l => l is null)
         + Overviews.Concat(Files).Concat(ReviewFiles).Count(f => f.Slot is null);
     [JsonIgnore] public bool Ready => MissingSlots == 0;
+    /// <summary>How many profiles the addresses are enough for: one in a gallery set up before there were profiles.</summary>
+    [JsonIgnore] public int ProfileSlots => Lists.Count / ListSlots;
+    [JsonIgnore] public int FilesInUse => Layouts.SelectMany(l => l.Photos).Select(p => p.File).OfType<int>().Distinct().Count();
 
     public static DynamicState Create(GalleryBuilding building, string buildingId, string videoPrefix) => new(
-        buildingId, building.Courts, null, new GallerySlot?[ListSlots], [.. Enumerable.Repeat(DynamicFile.Empty, OverviewSlots)],
+        buildingId, building.Courts, null, new GallerySlot?[ListSlots * GalleryProfiles.Slots], [.. Enumerable.Repeat(DynamicFile.Empty, OverviewSlots * GalleryProfiles.Slots)],
         [.. Enumerable.Repeat(DynamicFile.Empty, FileSlots)], videoPrefix, 0, [], 0, [],
         null, [.. Enumerable.Repeat(DynamicFile.Empty, ReviewSlots)]);
 
-    /// <summary>The list address of a layout. A later layout takes it over after ListSlots publishes.</summary>
-    public static int ListSlot(int layout) => layout % ListSlots;
+    /// <summary>With empty places for the addresses that profiles need. What is there keeps its place. SetUpAsync fills them;
+    /// the world has to be uploaded once afterwards.</summary>
+    public DynamicState Grown() => this with
+    {
+        Lists = [.. Lists, .. new GallerySlot?[Math.Max(0, ListSlots * GalleryProfiles.Slots - Lists.Count)]],
+        Overviews = [.. Overviews, .. Enumerable.Repeat(DynamicFile.Empty, Math.Max(0, OverviewSlots * GalleryProfiles.Slots - Overviews.Count))],
+        Files = [.. Files, .. Enumerable.Repeat(DynamicFile.Empty, Math.Max(0, FileSlots - Files.Count))],
+    };
+
+    public static int ProfileOf(int layout) => layout / NumberStep;
+
+    /// <summary>The list address of a layout. A later layout of its profile takes it over after ListSlots publishes.</summary>
+    public static int ListSlot(int layout) => ProfileOf(layout) * ListSlots + layout % NumberStep % ListSlots;
+
+    /// <summary>What new instances see of a profile, or null.</summary>
+    public InstanceLayout? NewestOf(int profile) => Layouts.Where(l => ProfileOf(l.Number) == profile).MaxBy(l => l.Number);
+
+    /// <summary>The remote ids the gallery shows now, in any profile.</summary>
+    public HashSet<string> ShownNow() => Layouts.GroupBy(l => ProfileOf(l.Number)).SelectMany(g => g.MaxBy(l => l.Number)!.Photos)
+        .Select(p => p.RemoteId).ToHashSet(StringComparer.Ordinal);
+
+    /// <summary>A profile's next layout number. Numbers are never used again, also after the profile was hidden or replaced.</summary>
+    public int NextNumber(int profile) => Math.Max(Math.Max(NewestOf(profile)?.Number ?? 0, LastNumbers?.GetValueOrDefault(profile) ?? 0), profile * NumberStep) + 1;
 
     public string VideoName(int number) => $"{VideoPrefix}-{number:0000}.mp4";
 
-    /// <summary>The layouts to keep up to date when a new one is added: young enough, and few enough that each keeps its own
-    /// list address.</summary>
-    public IReadOnlyList<InstanceLayout> StillInUse(DateTime utcNow) =>
-        [.. Layouts.Where(l => utcNow - l.CreatedUtc < LayoutLife).OrderBy(l => l.Number).TakeLast(ListSlots - 1)];
+    /// <summary>A profile's layouts to keep up to date when a new one is added: young enough, and few enough that each keeps
+    /// its own list address.</summary>
+    public IReadOnlyList<InstanceLayout> StillInUse(DateTime utcNow, int profile = GalleryProfiles.Main) =>
+        [.. Layouts.Where(l => ProfileOf(l.Number) == profile && utcNow - l.CreatedUtc < LayoutLife).OrderBy(l => l.Number).TakeLast(ListSlots - 1)];
 
     /// <summary>The photos a decision from the world may be about: removing needs one that hangs in a layout, approving or
     /// rejecting one that waits in the review room.</summary>
     public IEnumerable<string> Decidable(GalleryDecision decision) => decision == GalleryDecision.Remove
-        ? Layouts.SelectMany(l => l.Photos).Select(p => p.RemoteId).Distinct() : ReviewFiles.SelectMany(f => f.Held);
+        ? Layouts.SelectMany(l => l.Photos).Select(p => p.RemoteId).Distinct()
+        : decision == GalleryDecision.Default ? [] : ReviewFiles.SelectMany(f => f.Held);
 
     /// <summary>A room file nobody shows any more, or null.</summary>
     public int? FreeFile(IEnumerable<InstanceLayout> inUse, IReadOnlySet<int> taken)

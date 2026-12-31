@@ -325,7 +325,7 @@ to a web page. Open the app before you start Claude; if you open it later, recon
 
 Tools: `get_view`, `find_photos`, `list_options`, `select_photos`, `deselect_all`,
 `set_filters`, `rate_selected`, `never_share_selected`, `upload_selected`, `update_gallery`,
-`credit_photos`, `turn_photos`, `list_spare_copies`.
+`gallery_profiles`, `put_in_gallery`, `credit_photos`, `turn_photos`, `list_spare_copies`.
 
 - A "group photo" is 2 or more **detected faces** (`faces_min: 2`). "People in world" is VRCX's
   count of everyone in the instance, a separate criterion.
@@ -361,7 +361,7 @@ A photo without that data gets "?", unless it is in one of VRChat's own month fo
 Tick "Show no credit" to leave the line out.
 
 **Set up dynamic gallery…** is for a world that never needs a new upload for photos: a fixed building whose rooms, photos, names and
-credits all come from what the app publishes. Setting it up creates 324 secret GitHub gists (a gist-scope token in Settings) and saves
+credits all come from what the app publishes. Setting it up creates 765 secret GitHub gists, which takes about 25 minutes (it needs a gist-scope token in Settings), and saves
 `gallery_building.json` for the world build. Keep that file private: it holds your display name and every address. After one world
 upload, **Update gallery** publishes the current photos; people inside see changes within about 5 minutes, and nothing moves while they are there.
 A new instance gets the newly sorted layout.
@@ -371,6 +371,11 @@ With the world's ID in Settings > Upload & Sharing, and the app running on the P
 **Put back in the gallery** undoes it. Photos that wait for approval are online at a secret address.
 
 **Take out of the gallery** (right-click a photo) stops the world showing it, or the whole selection. **Put back in the gallery** undoes it.
+
+**Galleries…** is for more than one set of photos in the same world, say your own photos and a set of landscapes. Give each a name and an order, and choose which
+one a new instance starts with. Right-click photos > **Galleries** puts them in one or more; a photo you never sorted is in the main gallery. In the world, the instance master (or you)
+switches on a board, and everyone there sees the change. Hiding a gallery takes its photos and its name offline with the next update. All names are public, and so
+is every photo in a gallery that isn't hidden. A gallery that was set up by an older version first needs **Make room for more galleries…**, and one more world upload.
 
 **Clean Up Gallery** suggests photos to take out: the same shot more than once, QR codes, prints, one plain background colour, avatar errors, very dark
 and blurry ones. Click the ones to remove. Nothing is marked beforehand, files on this PC and on VRCDN stay, and **Put back in the gallery** undoes it.

@@ -75,7 +75,8 @@ public partial class MainViewModel
     private static string Count(int n) => n == 1 ? "1 photo" : $"{n} photos";
 
     private static string ChangeText(GalleryChanges c) => string.Join(", ",
-        new[] { c.ToAdd.Count > 0 ? $"{c.ToAdd.Count} new" : null, c.ToRemove.Count > 0 ? $"{c.ToRemove.Count} out" : null }.OfType<string>());
+        new[] { c.ToAdd.Count > 0 ? $"{c.ToAdd.Count} new" : null, c.ToRemove.Count > 0 ? $"{c.ToRemove.Count} out" : null, c.Moved > 0 ? $"{c.Moved} moved" : null,
+            c.ProfilesChanged ? "the list of galleries" : null }.OfType<string>());
 
     private void NotifyPublishPanel()
     {

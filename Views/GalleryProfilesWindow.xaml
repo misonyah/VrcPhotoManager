@@ -1,0 +1,50 @@
+<Window x:Class="VrcPhotoManager.Views.GalleryProfilesWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Galleries" Width="760" Height="480" MinWidth="700" MinHeight="320">
+    <Window.Resources>
+        <BooleanToVisibilityConverter x:Key="WhenTrue" />
+    </Window.Resources>
+    <DockPanel Margin="12">
+        <StackPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+            <TextBlock Text="{Binding GalleryProfilesSummary}" TextWrapping="Wrap" />
+            <TextBlock TextWrapping="Wrap" Foreground="Gray" FontSize="11" Margin="0,4,0,0"
+                       Text="The instance master chooses one of these on a board in the hall, and everyone there sees it. The names are public. To put photos in a gallery: right-click them in the main window > Galleries." />
+        </StackPanel>
+        <DockPanel DockPanel.Dock="Bottom" Margin="0,8,0,0" LastChildFill="False">
+            <TextBox x:Name="NewNameBox" DockPanel.Dock="Left" Width="200" MaxLength="40" VerticalContentAlignment="Center" IsEnabled="{Binding CanAddProfile}"
+                     KeyDown="NewNameBox_KeyDown" AutomationProperties.Name="Name of the new gallery" ToolTip="Name of the new gallery" />
+            <Button DockPanel.Dock="Left" Content="Add gallery" Click="Add_Click" Padding="10,4" Margin="6,0,0,0" IsEnabled="{Binding CanAddProfile}"
+                    ToolTip="{Binding AddProfileTooltip}" ToolTipService.ShowOnDisabled="True" />
+            <Button DockPanel.Dock="Left" Content="Make room for more galleries…" Click="MakeRoom_Click" Padding="10,4" Margin="6,0,0,0"
+                    Visibility="{Binding NeedsRoomForProfiles, Converter={StaticResource WhenTrue}}"
+                    ToolTip="Creates the addresses more galleries need. The world has to be uploaded once afterwards." />
+            <Button DockPanel.Dock="Right" Content="Close" Click="Close_Click" Padding="10,4" IsCancel="True" />
+        </DockPanel>
+        <TextBlock x:Name="ProblemText" DockPanel.Dock="Bottom" Foreground="Firebrick" TextWrapping="Wrap" Margin="0,8,0,0" AutomationProperties.LiveSetting="Polite" />
+        <ScrollViewer VerticalScrollBarVisibility="Auto">
+            <ItemsControl ItemsSource="{Binding GalleryProfileRows}">
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                        <Border BorderBrush="#40808080" BorderThickness="0,0,0,1" Padding="2,6">
+                            <DockPanel>
+                                <Button DockPanel.Dock="Left" Content="▲" Click="Up_Click" IsEnabled="{Binding CanMoveUp}" Width="26" ToolTip="Earlier in the world's list" AutomationProperties.Name="Move up" />
+                                <Button DockPanel.Dock="Left" Content="▼" Click="Down_Click" IsEnabled="{Binding CanMoveDown}" Width="26" Margin="2,0,8,0" ToolTip="Later in the world's list" AutomationProperties.Name="Move down" />
+                                <Button DockPanel.Dock="Right" Content="Delete…" Click="Delete_Click" IsEnabled="{Binding CanDelete}" Padding="8,3" Margin="6,0,0,0"
+                                        ToolTip="Deletes this gallery, not its photos. The main gallery can only be hidden: it takes the photos nobody chose a gallery for." ToolTipService.ShowOnDisabled="True" />
+                                <Button DockPanel.Dock="Right" Content="Show photos" Click="Show_Click" Padding="8,3" Margin="10,0,0,0" ToolTip="Shows only this gallery's photos in the main window." />
+                                <CheckBox DockPanel.Dock="Right" Content="Hidden" IsChecked="{Binding Hidden, Mode=OneWay}" Click="Hidden_Click" VerticalAlignment="Center" Margin="12,0,0,0"
+                                          ToolTip="Takes this gallery out of the world with the next update: its photos and its name. It keeps its photos here." />
+                                <RadioButton DockPanel.Dock="Right" Content="Start with this" GroupName="Start" IsChecked="{Binding IsDefault, Mode=OneWay}" Click="Default_Click" VerticalAlignment="Center" Margin="12,0,0,0"
+                                             ToolTip="New instances of the world show this gallery first. Instances that are open keep what they show." />
+                                <TextBlock DockPanel.Dock="Right" Text="{Binding Photos}" Foreground="Gray" VerticalAlignment="Center" Margin="10,0,0,0" />
+                                <TextBox Text="{Binding Name, Mode=OneTime}" MaxLength="40" LostKeyboardFocus="Name_LostFocus" KeyDown="Name_KeyDown" VerticalContentAlignment="Center" MinWidth="110"
+                                         ToolTip="The name on the world's board. Enter saves it." AutomationProperties.Name="Name of the gallery" />
+                            </DockPanel>
+                        </Border>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+        </ScrollViewer>
+    </DockPanel>
+</Window>

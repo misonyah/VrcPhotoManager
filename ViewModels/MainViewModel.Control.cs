@@ -105,6 +105,8 @@ public partial class MainViewModel
             "set_filters" => SetFilters(r.ParamsAs<SetFiltersParams>()),
             "upload_selected" => await UploadForControlAsync(r.ParamsAs<ConfirmParams>().Confirm),
             "update_gallery" => await UpdateGalleryForControlAsync(r.ParamsAs<ConfirmParams>().Confirm),
+            "gallery_profiles" => await ProfilesForControlAsync(r.ParamsAs<ProfilesParams>()),
+            "put_in_gallery" => await PutForControlAsync(r.ParamsAs<PutParams>()),
             "credit_photos" => CreditPhotos(r.ParamsAs<CreditParams>()),
             "list_spare_copies" => await ListSpareCopiesAsync(),
             "turn_photos" => await TurnForControlAsync(r.ParamsAs<TurnParams>()),

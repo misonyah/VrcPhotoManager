@@ -101,7 +101,7 @@
                 <Border.ContextMenu>
                     <!-- ContextMenu is a separate visual tree root, so DataContext doesn't
                          flow to it automatically - this is the standard WPF idiom to recover it. -->
-                    <ContextMenu DataContext="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource Self}}">
+                    <ContextMenu DataContext="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource Self}}" Opened="PhotoMenu_Opened">
                         <MenuItem Header="Edit Info…" Click="EditInfo_Click" />
                         <MenuItem Header="Tag Faces…" Click="TagFaces_Click" />
                         <MenuItem Header="View Metadata…" Click="ViewMetadata_Click" />
@@ -119,8 +119,10 @@
                             <MenuItem Header="Never share" Command="{Binding SetShareDecisionCommand}" CommandParameter="never" IsChecked="{Binding IsNeverShare, Mode=OneWay}" />
                             <MenuItem Header="Share by rating" Command="{Binding SetShareDecisionCommand}" CommandParameter="{x:Null}" />
                         </MenuItem>
+                        <!-- Filled when the menu opens; only with more than one gallery. -->
+                        <MenuItem Header="Galleries" Tag="Galleries" Visibility="Collapsed" ToolTip="Which of the world's galleries show this photo, or the whole selection." />
                         <MenuItem Header="Take out of the gallery" Click="TakeOutOfGallery_Click"
-                                  ToolTip="The gallery world stops showing it. The file stays on this PC and on VRCDN. Works on the whole selection."
+                                  ToolTip="The gallery world stops showing it, in every gallery. The file stays on this PC and on VRCDN. Works on the whole selection."
                                   Visibility="{Binding CanTakeOutOfGallery, Converter={StaticResource BoolToVisibilityConverter}}" />
                         <MenuItem Header="Put back in the gallery" Command="{Binding PutBackInGalleryCommand}" ToolTip="{Binding OutOfGalleryText}"
                                   Visibility="{Binding OutOfGalleryText, Converter={StaticResource NullToVisibilityConverter}}" />
@@ -573,6 +575,8 @@
                         <Separator Margin="0,0,0,6" />
                         <Button Style="{StaticResource PanelButton}" Tag="&#xE74D;" Content="{Binding RemoveButtonText}" Command="{Binding RemoveFromVrcdnCommand}"
                                 ToolTip="{Binding RemoveFromVrcdnTooltip}" ToolTipService.ShowOnDisabled="True" />
+                        <Button Style="{StaticResource PanelButton}" Tag="&#xE8FD;" Content="Galleries…" Click="GalleriesButton_Click"
+                                ToolTip="Several sets of photos in one world: names, order, and which one an instance starts with." />
                         <Button Style="{StaticResource PanelButton}" Tag="&#xE75C;" Content="Clean up gallery…" Click="CleanUpGalleryButton_Click"
                                 ToolTip="Suggests photos to take out of the gallery: repeats, QR codes, prints, plain backgrounds, very dark ones. You decide about each. They stay on VRCDN." />
                     </StackPanel>

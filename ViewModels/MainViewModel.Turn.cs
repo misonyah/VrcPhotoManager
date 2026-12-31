@@ -24,7 +24,7 @@ public partial class MainViewModel
         int turned = 0, toUpload = 0;
         try
         {
-            var latest = Services.Gallery.Dynamic.DynamicState.Load(_repo)?.Layouts.MaxBy(l => l.Number)?.Photos.Select(p => p.RemoteId).ToHashSet() ?? [];
+            var latest = Services.Gallery.Dynamic.DynamicState.Load(_repo)?.ShownNow() ?? [];
             foreach (var vm in photos)
             {
                 var m = vm.Model;

@@ -192,6 +192,7 @@ public class PhotoRepository
         WorldOverride = p.WorldOverride,
         CapturedOverride = p.CapturedOverride,
         RemovedInVrChatAt = p.RemovedInVrChatAt, GalleryApprovedAt = p.GalleryApprovedAt, RejectedInVrChatAt = p.RejectedInVrChatAt,
+        GalleryProfileMask = p.GalleryProfileMask,
         Caption = p.Caption,
     };
 
@@ -634,7 +635,7 @@ public class PhotoRepository
                 UploadedOffsetY = p.UploadedOffsetY, UploadedWidth = p.UploadedWidth, UploadedHeight = p.UploadedHeight,
                 AuthorId = p.AuthorId, AuthorDisplayName = p.AuthorDisplayName, PhotographerOverride = p.PhotographerOverride,
                 WorldOverride = p.WorldOverride, CapturedOverride = p.CapturedOverride, Caption = p.Caption,
-                GalleryApprovedAt = p.GalleryApprovedAt,
+                GalleryApprovedAt = p.GalleryApprovedAt, GalleryProfileMask = p.GalleryProfileMask,
             })
             .AsEnumerable()
             .Where(SharePolicy.IsAllowed)
@@ -670,6 +671,17 @@ public class PhotoRepository
         using var context = NewContext();
         context.Photos.Where(p => ids.Contains(p.Id)).ExecuteUpdate(s => s.SetProperty(p => p.RemovedInVrChatAt, removed)
             .SetProperty(p => p.GalleryApprovedAt, approved).SetProperty(p => p.RejectedInVrChatAt, rejected));
+    }
+
+    /// <summary>Which gallery profiles show these photos (Photo.GalleryProfileMask), all of them or none.</summary>
+    public void SetGalleryProfiles(IEnumerable<(long Id, int? Mask)> masks)
+    {
+        using var context = NewContext();
+        using var transaction = context.Database.BeginTransaction();
+        foreach (var group in masks.GroupBy(m => m.Mask))
+            foreach (long[] ids in group.Select(m => m.Id).Chunk(500))
+                context.Photos.Where(p => ids.Contains(p.Id)).ExecuteUpdate(s => s.SetProperty(p => p.GalleryProfileMask, group.Key));
+        transaction.Commit();
     }
 
     /// <summary>Uploaded photos with a URL whose served size is not recorded yet.</summary>

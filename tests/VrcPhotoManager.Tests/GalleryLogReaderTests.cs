@@ -33,6 +33,14 @@ public sealed class GalleryLogReaderTests : IDisposable
     }
 
     [Fact]
+    public void TheGalleryToStartWith_ComesAsItsSlot()
+    {
+        Write(Enter(Gallery) + Click("default", "000000000003"));
+        var d = Assert.Single(Read());
+        Assert.Equal((GalleryDecision.Default, 3L), (d.Decision, Convert.ToInt64(d.Id, 16)));
+    }
+
+    [Fact]
     public void OtherWorlds_AndOtherBuildings_DontCount()
     {
         Write(Click("remove") + Enter(Other) + Click("remove") + Enter(Gallery) + Click("remove", building: new string('f', 32))

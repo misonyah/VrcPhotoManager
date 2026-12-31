@@ -23,13 +23,14 @@ public static class GalleryBuildingFile
         return JsonSerializer.Serialize(new
         {
             Format = FormatName,
-            FormatVersion = "1.0",
+            FormatVersion = "1.1",
             Building = state.BuildingId,
             state.Courts,
             GalleryBuilding.RoomsPerCourt,
             GalleryBuilding.PhotosPerRoom,
             Owner = owner,
             Newest = state.Newest!.Url,
+            Profiles = state.ProfileList?.Url,
             Lists = state.Lists.Select(l => l!.Url),
             Overviews = state.Overviews.Select(f => f.Slot!.Url),
             Files = state.Files.Select(f => f.Slot!.Url),

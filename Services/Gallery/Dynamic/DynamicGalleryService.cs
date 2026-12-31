@@ -17,7 +17,7 @@ public sealed record DynamicPublishResult(int Photos, int Added, int Removed, in
     int ListsWritten, int NoRoom, int WithoutFile, bool NewLayout, int Waiting);
 
 /// <summary>Creates the dynamic gallery's addresses and publishes to them. Files and videos go first and are checked, then the
-/// lists, then the number of the newest layout, so nothing ever names a file that isn't there. The state is saved after every
+/// lists, then the newest layouts' numbers, so nothing ever names a file that isn't there. The state is saved after every
 /// step: a stopped run continues where it left off.</summary>
 /// <param name="smallFolder">Keeps every photo at 512 px, so an update doesn't open all originals again.</param>
 public sealed class DynamicGalleryService(PhotoRepository photos, ISlotHost host, Func<Photo, CancellationToken, Task<BitmapSource?>> renderPhoto,
@@ -44,6 +44,7 @@ public sealed class DynamicGalleryService(PhotoRepository photos, ISlotHost host
         if (state.Newest is null) { state = state with { Newest = await Create(NewestFileName) }; state.Save(photos); }
         for (int i = 0; i < state.Lists.Count; i++)
             if (state.Lists[i] is null) { state = state with { Lists = With(state.Lists, i, await Create($"gallery_list_{i:00}.json")) }; state.Save(photos); }
+        if (state.ProfileSlots > 1 && state.ProfileList is null) { state = state with { ProfileList = await Create(ProfileList.FileName) }; state.Save(photos); }
         if (state.ReviewList is null) { state = state with { ReviewList = await Create("gallery_review.json") }; state.Save(photos); }
         for (int i = 0; i < state.ReviewFiles.Count; i++)
             if (state.ReviewFiles[i].Slot is null)
@@ -66,27 +67,81 @@ public sealed class DynamicGalleryService(PhotoRepository photos, ISlotHost host
         return state;
     }
 
+    /// <summary>What the steps of one update share.</summary>
+    private sealed record Run(DynamicPublishOptions Options, IReadOnlyDictionary<long, Photo> Rows, DateTime Now, int Revision, IProgress<string> Progress, CancellationToken Ct)
+    {
+        public int FilesWritten, VideosWritten, VideosFailed, ListsWritten, NoRoom, WithoutFile;
+        public bool NewLayout;
+        public readonly HashSet<string> Shown = new(StringComparer.Ordinal);
+    }
+
     public async Task<DynamicPublishResult> PublishAsync(DynamicPublishOptions o, IProgress<string> progress, CancellationToken ct)
     {
         var state = DynamicState.Load(photos) is { Ready: true } s ? s : throw new InvalidOperationException("Set up the dynamic gallery first.");
         if (o.VideoCrf is not null && video is null) throw new InvalidOperationException("Set up Cloudflare R2 and ffmpeg in Settings first: sharp photos are sent as videos.");
         _brighten = o.BrightenDark;
-        var building = state.Building;
-        var info = GalleryPhotos.Candidates(photos, o.Ratings, o.SelfUserId, markOwn: true).Where(c => !o.Hide.Contains(c.Photo.RemoteId))
-            .ToDictionary(c => c.Photo.RemoteId, StringComparer.Ordinal);
-        var rows = photos.GetGalleryCandidates().ToDictionary(p => p.Id);
-        var now = _now();
-        var inUse = state.StillInUse(now).ToList();
-        var last = state.Layouts.MaxBy(l => l.Number);
-        var shownBefore = last?.Photos.Select(p => p.RemoteId).ToHashSet(StringComparer.Ordinal) ?? [];
+        var online = photos.GetGalleryCandidates();
+        var rows = online.ToDictionary(p => p.Id);
+        var profiles = GalleryProfiles.Load(photos);
+        var visible = profiles.Visible.Where(p => p.Slot < state.ProfileSlots).ToList();
+        var memberOf = GalleryProfiles.ByRemoteId(online);
+        var all = GalleryPhotos.Candidates(photos, o.Ratings, o.SelfUserId, markOwn: true).Where(c => !o.Hide.Contains(c.Photo.RemoteId)).ToList();
+        var shownBefore = state.ShownNow();
+        var run = new Run(o, rows, _now(), state.Revision + 1, progress, ct);
 
-        // With review, a photo the gallery doesn't show yet waits for the user's approval. The first publish shows everything.
-        var everything = info;
-        var waiting = o.Review && last is not null
-            ? info.Values.Where(c => !shownBefore.Contains(c.Photo.RemoteId) && rows[c.Photo.PhotoId].GalleryApprovedAt is null)
-                .OrderBy(c => c.Photo.Captured).ThenBy(c => c.Photo.RemoteId, StringComparer.Ordinal).ToList()
-            : [];
-        if (waiting.Count > 0) info = info.Where(c => !waiting.Contains(c.Value)).ToDictionary(StringComparer.Ordinal);
+        List<GalleryCandidate> waiting = [];
+        foreach (var profile in visible)
+        {
+            var info = all.Where(c => GalleryProfiles.Has(memberOf[c.Photo.RemoteId], profile.Slot)).ToDictionary(c => c.Photo.RemoteId, StringComparer.Ordinal);
+            if (profile.Slot == GalleryProfiles.Main && o.Review)
+            {
+                waiting = Waiting(state, info.Values, rows);
+                foreach (var c in waiting) info.Remove(c.Photo.RemoteId);
+            }
+            else if (profile.Slot != GalleryProfiles.Main && info.Count == 0 && state.NewestOf(profile.Slot) is null) continue;
+            state = await PublishProfileAsync(state, profile, visible.Count > 1 ? profile.Name + ": " : "", info, run);
+        }
+        state = await TakeOfflineAsync(state, visible.Select(p => p.Slot).ToHashSet(), run);
+
+        state = await WriteReviewAsync(state, waiting, waiting.ToDictionary(c => c.Photo.RemoteId, StringComparer.Ordinal), rows, run.Revision, progress, ct);
+        // A world from before there were profiles knows only this address, and the main gallery.
+        var start = profiles.Start([.. visible.Select(p => p.Slot).Where(p => state.NewestOf(p) is { Photos.Count: > 0 })]);
+        int number = state.NewestOf(GalleryProfiles.Main)?.Number ?? (start is int first ? state.NewestOf(first)!.Number : state.NextNumber(GalleryProfiles.Main) - 1);
+        byte[] newest = JsonSerializer.SerializeToUtf8Bytes(new { format = DynamicList.FormatName, formatVersion = DynamicList.FormatVersion, building = state.BuildingId, layout = number, revision = run.Revision });
+        state = state with { Revision = run.Revision, Newest = await host.ReplaceAsync(state.Newest!, newest, ct) };
+        state.Save(photos);
+        if (state.ProfileList is { } list)
+        {
+            state = state with { ProfileList = await host.ReplaceAsync(list, ProfileList.Serialize(state, profiles, run.Revision), ct), PublishedProfiles = profiles.Look };
+            state.Save(photos);
+        }
+        return new DynamicPublishResult(run.Shown.Count, run.Shown.Count(id => !shownBefore.Contains(id)), shownBefore.Count(id => !run.Shown.Contains(id)),
+            run.FilesWritten, run.VideosWritten, run.VideosFailed, run.ListsWritten, run.NoRoom, run.WithoutFile, run.NewLayout, waiting.Count);
+    }
+
+    /// <summary>With review, a photo the main gallery doesn't show yet waits for the user's approval. The first publish shows
+    /// everything. After the gallery was hidden, the photos it once had need no second approval.</summary>
+    private static List<GalleryCandidate> Waiting(DynamicState state, IEnumerable<GalleryCandidate> photos, IReadOnlyDictionary<long, Photo> rows)
+    {
+        Func<GalleryCandidate, bool> known;
+        if (state.NewestOf(GalleryProfiles.Main) is { } last)
+        {
+            var shown = last.Photos.Select(p => p.RemoteId).ToHashSet(StringComparer.Ordinal);
+            known = c => shown.Contains(c.Photo.RemoteId);
+        }
+        else if (state.NextNumber(GalleryProfiles.Main) > 1) known = c => state.FirstShown?.ContainsKey(c.Photo.PhotoId) == true;
+        else return [];
+        return [.. photos.Where(c => !known(c) && rows[c.Photo.PhotoId].GalleryApprovedAt is null).OrderBy(c => c.Photo.Captured).ThenBy(c => c.Photo.RemoteId, StringComparer.Ordinal)];
+    }
+
+    private async Task<DynamicState> PublishProfileAsync(DynamicState state, GalleryProfile profile, string says, IReadOnlyDictionary<string, GalleryCandidate> info, Run run)
+    {
+        var (o, rows, now, revision, progress, ct) = run;
+        var building = state.Building;
+        var inUse = state.StillInUse(now, profile.Slot).ToList();
+        var others = state.Layouts.Where(l => DynamicState.ProfileOf(l.Number) != profile.Slot).ToList();
+        var last = state.NewestOf(profile.Slot);
+        var shownBefore = last?.Photos.Select(p => p.RemoteId).ToHashSet(StringComparer.Ordinal) ?? [];
 
         // The sorted layout: what a new instance shows.
         var sorted = DynamicLayout.Place(GalleryLayout.Build(info.Values.Select(c => c.Photo), Math.Min(o.MaxPerRoom, GalleryBuilding.PhotosPerRoom)), building);
@@ -94,16 +149,14 @@ public sealed class DynamicGalleryService(PhotoRepository photos, ISlotHost host
         var hall = DynamicLayout.HallPhotos(sorted.WingYears, info.Values);
         if (hall.Count > 0) contents.Add((building.Hall, hall));
 
-        int filesWritten = 0, videosWritten = 0, videosFailed = 0;
-
-        // Room files and videos of the sorted layout, each kept when its content exists already.
+        // Room files and videos of the sorted layout, each kept when its content exists already. All profiles share them.
         var fileOf = new Dictionary<int, int>();
         var videoOf = new Dictionary<int, int>();
         for (int i = 0; i < contents.Count; i++)
         {
             ct.ThrowIfCancellationRequested();
             var (room, hung) = contents[i];
-            string at = $"Room {i + 1} of {contents.Count}";
+            string at = $"{says}Room {i + 1} of {contents.Count}";
 
             var looks = await LooksAsync(hung.Select(p => rows[p.Photo.PhotoId]), ct);
             string key = Key($"small|{SmallSide}|{Bc1.EncoderVersion}|", looks);
@@ -111,12 +164,13 @@ public sealed class DynamicGalleryService(PhotoRepository photos, ISlotHost host
             if (file < 0)
             {
                 progress.Report($"{at}: small photos…");
-                while (state.FreeFile(inUse, fileOf.Values.ToHashSet()) is null && inUse.Count > 0) inUse.RemoveAt(0);
-                file = state.FreeFile(inUse, fileOf.Values.ToHashSet()) ?? throw new InvalidOperationException("No room file is free.");
+                int? Free() => state.FreeFile(others.Concat(inUse), fileOf.Values.ToHashSet());
+                while (Free() is null && inUse.Count > 0) inUse.RemoveAt(0);
+                file = Free() ?? throw new InvalidOperationException($"The galleries need more than the {state.Files.Count} room files there are. Hide a gallery or show fewer photos, then update again.");
                 var encoded = await EncodeSmallAsync(hung.Select(p => rows[p.Photo.PhotoId]), progress, ct);
                 state = state with { Files = With(state.Files, file, await WriteAsync(state.Files[file], encoded, key, ct)) };
                 state.Save(photos);
-                filesWritten++;
+                run.FilesWritten++;
             }
             fileOf[room] = file;
 
@@ -125,27 +179,27 @@ public sealed class DynamicGalleryService(PhotoRepository photos, ISlotHost host
             if (state.Videos.FirstOrDefault(v => v.Key == videoKey) is { } existing) { videoOf[room] = existing.Number; continue; }
             // numbers taken in this run are in no layout yet: keep them out of reach
             var running = new InstanceLayout(0, now, [], [.. videoOf.Values.Select(n => new HungPhoto("", 0, 0, null, n))]);
-            if (state.FreeVideo(inUse.Append(running)) is not int number) { videosFailed++; continue; }
+            if (state.FreeVideo(others.Concat(inUse).Append(running)) is not int number) { run.VideosFailed++; continue; }
             try
             {
                 if (await VideoAsync(state.VideoName(number), hung.Select(p => rows[p.Photo.PhotoId]).ToList(), crf, at, progress, ct) is not { } places) continue;
                 state = state with
                 {
                     NextVideo = Math.Max(state.NextVideo, number + 1),
-                    Videos = [.. state.Videos.Where(v => v.Number != number), new DynamicVideo(number, videoKey, places, state.Revision + 1)],
+                    Videos = [.. state.Videos.Where(v => v.Number != number), new DynamicVideo(number, videoKey, places, revision)],
                 };
                 state.Save(photos);
                 videoOf[room] = number;
-                videosWritten++;
+                run.VideosWritten++;
             }
             catch (GalleryPublishException ex)
             {
-                videosFailed++;
+                run.VideosFailed++;
                 progress.Report($"{at}: the video failed, its photos show in the small size: {ex.Message}");
             }
         }
 
-        (state, int? overview, var tiles) = await OverviewAsync(state, sorted, info, rows, progress, ct);
+        (state, int? overview, var tiles) = await OverviewAsync(state, profile.Slot, revision, sorted, info, rows, progress, ct);
 
         // The layouts: the sorted one, unless the newest is the same already, and those in use with nothing moved.
         var hungNow = contents.SelectMany(c => c.Item2.Select(p => new HungPhoto(p.Photo.RemoteId, c.Item1, p.Frame, fileOf[c.Item1],
@@ -154,37 +208,68 @@ public sealed class DynamicGalleryService(PhotoRepository photos, ISlotHost host
             && last.Photos.Select(Place).SequenceEqual(hungNow.Select(Place));
         var sources = hungNow.Where(p => p.Room != building.Hall).ToDictionary(p => p.RemoteId, StringComparer.Ordinal);
         var layouts = inUse.Where(l => !same || l.Number != last!.Number).Select(l => Follow(l, info, sources, building, o.MaxPerRoom)).ToList();
-        layouts.Add(new InstanceLayout(same ? last!.Number : (last?.Number ?? 0) + 1, same ? last!.CreatedUtc : now, sorted.WingYears, hungNow));
+        layouts.Add(new InstanceLayout(same ? last!.Number : state.NextNumber(profile.Slot), same ? last!.CreatedUtc : now, sorted.WingYears, hungNow));
 
-        int revision = state.Revision + 1;
-        var used = layouts.SelectMany(l => l.Photos).Select(p => p.Video).OfType<int>().ToHashSet();
+        List<InstanceLayout> everyLayout = [.. others, .. layouts];
+        var used = everyLayout.SelectMany(l => l.Photos).Select(p => p.Video).OfType<int>().ToHashSet();
         // When each photo first came. By photo, not by remote id: one that is cropped or turned and uploaded again is not new.
         var firstShown = new Dictionary<long, DateTime>(state.FirstShown ?? new Dictionary<long, DateTime>());
         var came = _now();
         foreach (string id in hungNow.Select(p => p.RemoteId).Distinct())
             firstShown.TryAdd(info[id].Photo.PhotoId, last is null || shownBefore.Contains(id) ? DateTime.MinValue : came);
-        state = state with { FirstShown = firstShown, Revision = revision, Layouts = layouts, Videos = [.. state.Videos.Select(v => used.Contains(v.Number) ? v with { LastUsed = revision } : v)] };
+        state = state with { FirstShown = firstShown, Revision = revision, Layouts = everyLayout, Videos = [.. state.Videos.Select(v => used.Contains(v.Number) ? v with { LastUsed = revision } : v)] };
         state.Save(photos);
 
         for (int i = 0; i < layouts.Count; i++)
         {
-            progress.Report($"Gallery list {i + 1} of {layouts.Count}…");
-            int slot = DynamicState.ListSlot(layouts[i].Number);
-            byte[] json = Encoding.UTF8.GetBytes(DynamicList.Serialize(state, layouts[i], info, overview, tiles, revision));
-            state = state with { Lists = With(state.Lists, slot, await host.ReplaceAsync(state.Lists[slot]!, json, ct)) };
-            state.Save(photos);
+            progress.Report($"{says}Gallery list {i + 1} of {layouts.Count}…");
+            state = await WriteListAsync(state, layouts[i], info, overview, tiles, run);
         }
-        state = await WriteReviewAsync(state, waiting, everything, rows, revision, progress, ct);
-        byte[] newest = JsonSerializer.SerializeToUtf8Bytes(new { format = DynamicList.FormatName, formatVersion = DynamicList.FormatVersion, building = state.BuildingId, layout = layouts[^1].Number, revision });
-        state = state with { Newest = await host.ReplaceAsync(state.Newest!, newest, ct) };
-        state.Save(photos);
 
-        var shown = sources.Keys.ToHashSet(StringComparer.Ordinal);
-        return new DynamicPublishResult(shown.Count, shown.Count(id => !shownBefore.Contains(id)), shownBefore.Count(id => !shown.Contains(id)),
-            filesWritten, videosWritten, videosFailed, layouts.Count, sorted.NoRoom.Count,
-            contents.Sum(c => c.Item2.Count(p => !state.Files[fileOf[c.Item1]].Held.Contains(p.Photo.RemoteId))), !same, waiting.Count);
+        run.Shown.UnionWith(sources.Keys);
+        run.NoRoom += sorted.NoRoom.Count;
+        run.WithoutFile += contents.Sum(c => c.Item2.Count(p => !state.Files[fileOf[c.Item1]].Held.Contains(p.Photo.RemoteId)));
+        run.NewLayout |= !same;
+        return state;
 
         static (string, int, int) Place(HungPhoto p) => (p.RemoteId, p.Room, p.Frame);
+    }
+
+    /// <summary>Writes a layout's list, unless its address has the same already.</summary>
+    private async Task<DynamicState> WriteListAsync(DynamicState state, InstanceLayout layout, IReadOnlyDictionary<string, GalleryCandidate> info,
+        int? overview, IReadOnlyList<OverviewTile> tiles, Run run)
+    {
+        int slot = DynamicState.ListSlot(layout.Number);
+        string key = Key("list|", [DynamicList.Serialize(state, layout, info, overview, tiles, 0)]);
+        if (state.ListKeys?.GetValueOrDefault(slot) == key) return state;
+        byte[] json = Encoding.UTF8.GetBytes(DynamicList.Serialize(state, layout, info, overview, tiles, run.Revision));
+        state = state with
+        {
+            Lists = With(state.Lists, slot, await host.ReplaceAsync(state.Lists[slot]!, json, run.Ct)),
+            ListKeys = new Dictionary<int, string>(state.ListKeys ?? new Dictionary<int, string>()) { [slot] = key },
+        };
+        state.Save(photos);
+        run.ListsWritten++;
+        return state;
+    }
+
+    /// <summary>Empties the lists of profiles that were hidden or deleted, then forgets their layouts, so their files are free.</summary>
+    private async Task<DynamicState> TakeOfflineAsync(DynamicState state, IReadOnlySet<int> online, Run run)
+    {
+        foreach (int profile in state.Layouts.Select(l => DynamicState.ProfileOf(l.Number)).Distinct().Where(p => !online.Contains(p)).ToList())
+        {
+            run.Progress.Report("Taking a gallery offline…");
+            foreach (var layout in state.Layouts.Where(l => DynamicState.ProfileOf(l.Number) == profile))
+                state = await WriteListAsync(state, layout with { Photos = [], WingYears = [.. layout.WingYears.Select(_ => (int?)null)] },
+                    new Dictionary<string, GalleryCandidate>(), null, [], run);
+            state = state with
+            {
+                LastNumbers = new Dictionary<int, int>(state.LastNumbers ?? new Dictionary<int, int>()) { [profile] = state.NextNumber(profile) - 1 },
+                Layouts = [.. state.Layouts.Where(l => DynamicState.ProfileOf(l.Number) != profile)],
+            };
+            state.Save(photos);
+        }
+        return state;
     }
 
     /// <summary>A layout in use, brought up to date without moving a photo. A photo keeps the files it came with; a new one is
@@ -207,17 +292,19 @@ public sealed class DynamicGalleryService(PhotoRepository photos, ISlotHost host
         };
     }
 
-    private async Task<(DynamicState, int?, IReadOnlyList<OverviewTile>)> OverviewAsync(DynamicState state, DynamicPlacement sorted,
+    private async Task<(DynamicState, int?, IReadOnlyList<OverviewTile>)> OverviewAsync(DynamicState state, int profile, int revision, DynamicPlacement sorted,
         IReadOnlyDictionary<string, GalleryCandidate> info, IReadOnlyDictionary<long, Photo> rows, IProgress<string> progress, CancellationToken ct)
     {
         var rooms = sorted.Rooms.Select((r, i) => new LayoutRoom(i, r.Year, "", [], [.. r.Photos.Select(p => p.Photo)])).ToList();
         if (rooms.Count == 0) return (state, null, []);
         var plan = SheetPlanner.Plan(rooms, TileWidth, p => (info[p.RemoteId].Width, info[p.RemoteId].Height));
         string key = Key($"overview|{TileWidth}|{Bc1.EncoderVersion}|", await LooksAsync(plan.Select(t => rows[info[t.RemoteId].Photo.PhotoId]), ct));
-        int slot = state.Overviews.ToList().FindIndex(f => f.Key == key);
+        // each profile has its own addresses for this
+        int from = profile * DynamicState.OverviewSlots;
+        int slot = state.Overviews.ToList().FindIndex(from, DynamicState.OverviewSlots, f => f.Key == key);
         if (slot < 0)
         {
-            slot = state.Revision % state.Overviews.Count; // the one written longest ago
+            slot = from + (revision - 1) % DynamicState.OverviewSlots; // the one written longest ago
             var atlases = new List<(string, int, int, int, byte[])>();
             var held = new List<string>();
             foreach (var group in plan.GroupBy(t => t.Sheet).OrderBy(g => g.Key))

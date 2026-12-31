@@ -100,9 +100,8 @@ public sealed class DynamicGalleryServiceTests : IDisposable
         for (int i = 0; i < 4; i++) Add($"r{i}", i);
         var result = await Publish();
         Assert.Equal((4, 4, 0, 0, true), (result.Photos, result.Added, result.Removed, result.WithoutFile, result.NewLayout));
-        Assert.Equal(DynamicGalleryService.NewestFileName, _host.Writes[^1]);
-        Assert.Equal(["gallery_list_01.json", "gallery_review.json"], _host.Writes.SkipLast(1).TakeLast(2));
-        Assert.All(_host.Writes.SkipLast(3), w => Assert.EndsWith(".bin", w));
+        Assert.Equal(["gallery_list_01.json", "gallery_review.json", DynamicGalleryService.NewestFileName, ProfileList.FileName], _host.Writes.TakeLast(4));
+        Assert.All(_host.Writes.SkipLast(4), w => Assert.EndsWith(".bin", w));
         Assert.Equal(1, Newest);
         Assert.Equal(3, _videos.Names.Count); // two rooms and the hall
         foreach (var f in List(1).GetProperty("files").EnumerateArray())
@@ -177,7 +176,7 @@ public sealed class DynamicGalleryServiceTests : IDisposable
         var result = await Publish();
         Assert.False(result.NewLayout);
         Assert.Equal((0, 0), (result.FilesWritten, result.VideosWritten));
-        Assert.Equal(["gallery_list_01.json", "gallery_review.json", DynamicGalleryService.NewestFileName], _host.Writes);
+        Assert.Equal(["gallery_review.json", DynamicGalleryService.NewestFileName, ProfileList.FileName], _host.Writes); // the list says the same
         Assert.Equal(1, Newest);
     }
 
@@ -273,9 +272,149 @@ public sealed class DynamicGalleryServiceTests : IDisposable
         await SetUp();
         var root = JsonDocument.Parse(GalleryBuildingFile.Serialize(State, "https://photos.example.com", "Owner")).RootElement;
         int Count(string name) => root.GetProperty(name).GetArrayLength();
-        Assert.Equal((16, 4, 300, 1000, 6), (Count("lists"), Count("overviews"), Count("files"), Count("videos"), Count("courts")));
+        Assert.Equal((128, 32, 600, 1000, 6), (Count("lists"), Count("overviews"), Count("files"), Count("videos"), Count("courts")));
         Assert.Equal("https://photos.example.com/p-0007.mp4", root.GetProperty("videos")[7].GetString());
         Assert.Equal("Owner", root.GetProperty("owner").GetString());
+    }
+
+    // ---- several galleries
+
+    private static readonly string[] Main = ["r0", "r1", "r2", "r3"];
+    private JsonElement Profiles => JsonDocument.Parse(_host.Files[ProfileList.FileName]).RootElement;
+    private string[] Listed => [.. Profiles.GetProperty("profiles").EnumerateArray().Select(p => p.GetProperty("name").GetString()!)];
+    private void Put(int mask, params string[] ids) => _db.Photos.SetGalleryProfiles(_db.Photos.GetAll().Where(p => ids.Contains(p.RemoteId)).Select(p => (p.Id, (int?)mask)));
+    private void Change(Func<GalleryProfiles, GalleryProfiles> change) => change(GalleryProfiles.Load(_db.Photos)).Save(_db.Photos);
+    private static HashSet<string> Ids(params string[] ids) => [.. ids.Select(Id)];
+
+    private async Task WithScenery()
+    {
+        await SetUp();
+        for (int i = 0; i < 4; i++) Add($"r{i}", i);
+        await Publish();
+        Change(p => p.Add("Scenery", 8)!.Value.Profiles);
+        Add("s0", 20); Add("s1", 21);
+        Put(2, "s0", "s1");
+        Put(3, "r0");
+    }
+
+    [Fact]
+    public async Task ASecondGallery_HasItsOwnPhotosAndAddresses_AndTheMainOneStaysAsItIs()
+    {
+        await WithScenery();
+        _host.Writes.Clear();
+        var result = await Publish();
+        const int scenery = DynamicState.NumberStep + 1;
+        Assert.Equal((6, 2, 0), (result.Photos, result.Added, result.Removed));
+        Assert.Equal(1, Newest);
+        Assert.Equal(Ids(Main), Shown(1).Keys.ToHashSet());
+        Assert.Equal(Ids("r0", "s0", "s1"), Shown(scenery).Keys.ToHashSet());
+        Assert.Equal(17, DynamicState.ListSlot(scenery));
+        Assert.DoesNotContain("gallery_list_01.json", _host.Writes);
+        Assert.InRange(List(scenery).GetProperty("overview").GetProperty("number").GetInt32(), 4, 7);
+        Assert.Equal(["Main gallery", "Scenery"], Listed);
+        Assert.Equal(new[] { 1, scenery }, Profiles.GetProperty("profiles").EnumerateArray().Select(p => p.GetProperty("layout").GetInt32()));
+        Assert.Equal(0, Profiles.GetProperty("default").GetInt32());
+        Assert.Equal(ProfileList.FileName, _host.Writes[^1]);
+        // a photo in both files a room of its own set, but no file is taken from the other gallery
+        Assert.Empty(State.NewestOf(0)!.Photos.Select(p => p.File).Intersect(State.NewestOf(1)!.Photos.Select(p => p.File)));
+    }
+
+    [Fact]
+    public async Task OrderAndDefault_ChangeOnlyTheListOfGalleries()
+    {
+        await WithScenery();
+        await Publish();
+        Assert.False(GalleryChanges.Find(_db.Photos, "usr_self")!.Any);
+        Change(p => p.Move(1, -1) with { Default = 1 });
+        Assert.True(GalleryChanges.Find(_db.Photos, "usr_self")!.ProfilesChanged);
+        _host.Writes.Clear();
+        await Publish();
+        Assert.Equal(["gallery_review.json", DynamicGalleryService.NewestFileName, ProfileList.FileName], _host.Writes);
+        Assert.Equal(["Scenery", "Main gallery"], Listed);
+        Assert.Equal((1, 1), (Profiles.GetProperty("default").GetInt32(), Newest)); // the old address still names the main gallery
+        Assert.False(GalleryChanges.Find(_db.Photos, "usr_self")!.Any);
+    }
+
+    [Fact]
+    public async Task AHiddenGallery_LeavesTheWorld_AndComesBackWithANewNumber()
+    {
+        await WithScenery();
+        await Publish();
+        int files = State.FilesInUse;
+        Change(p => (p with { Default = 1 }).With(new(1, "Scenery", Hidden: true)));
+        Assert.Equal(Ids("s0", "s1"), GalleryChanges.Find(_db.Photos, "usr_self")!.ToRemove.Select(Id).ToHashSet());
+        var result = await Publish();
+        Assert.Equal(2, result.Removed);
+        Assert.Empty(Shown(DynamicState.NumberStep + 1));
+        Assert.Equal(["Main gallery"], Listed);
+        Assert.DoesNotContain("Scenery", _host.Files[ProfileList.FileName].Select(b => (char)b).Aggregate("", (s, c) => s + c));
+        Assert.Equal(0, Profiles.GetProperty("default").GetInt32());        // the chosen one is not online
+        Assert.True(State.FilesInUse < files);
+        Change(p => p.With(new(1, "Scenery")));
+        await Publish();
+        Assert.Equal(DynamicState.NumberStep + 2, State.NewestOf(1)!.Number);
+        Assert.Equal(3, Shown(DynamicState.NumberStep + 2).Count);
+        Assert.Equal(1, Profiles.GetProperty("default").GetInt32());
+    }
+
+    [Fact]
+    public async Task HidingTheMainGallery_NeedsNoSecondApproval_WhenItComesBack()
+    {
+        await WithScenery();
+        await PublishWithReview();
+        Change(p => p.With(new(0, "Main gallery", Hidden: true)));
+        await PublishWithReview();
+        Assert.Equal(["Scenery"], Listed);
+        Change(p => p.With(new(0, "Main gallery")));
+        Add("unseen", 40);
+        Assert.Equal(1, (await PublishWithReview()).Waiting);
+        Assert.Equal(Ids(Main), Shown(State.NewestOf(0)!.Number).Keys.ToHashSet());
+    }
+
+    [Fact]
+    public async Task Review_IsForTheMainGallery_APhotoPutInAnotherByHandNeedsNone()
+    {
+        await WithScenery();
+        Assert.Equal(0, (await PublishWithReview()).Waiting);
+        Assert.Equal(3, Shown(DynamicState.NumberStep + 1).Count);
+    }
+
+    [Fact]
+    public async Task APhotoInNoGallery_IsLeftOut_AndOneThatChangesGalleryIsMoved()
+    {
+        await WithScenery();
+        await Publish();
+        Put(0, "r1"); Put(2, "r2");
+        var c = GalleryChanges.Find(_db.Photos, "usr_self")!;
+        Assert.Equal(["r1"], c.ToRemove);
+        Assert.Empty(c.ToAdd);
+        Assert.Equal(1, c.Moved);
+        Assert.Contains("every gallery", c.LeftOut["r1"]);
+        await Publish();
+        Assert.Equal(Ids("r0", "r3"), Shown(Newest).Keys.ToHashSet());
+        Assert.False(GalleryChanges.Find(_db.Photos, "usr_self")!.Any);
+    }
+
+    [Fact]
+    public async Task AGalleryFromBeforeProfiles_GoesOnWithItsAddresses_AndGrowsWithoutMoving()
+    {
+        await SetUp();
+        var small = State with { Lists = [.. State.Lists.Take(16)], Overviews = [.. State.Overviews.Take(4)], Files = [.. State.Files.Take(300)], ProfileList = null };
+        small.Save(_db.Photos);
+        for (int i = 0; i < 4; i++) Add($"r{i}", i);
+        await Publish();
+        Assert.True(State.Ready);
+        Assert.Equal(1, State.ProfileSlots);
+        Assert.False(_host.Files.ContainsKey(ProfileList.FileName));
+        var before = State;
+        var grown = await Service().SetUpAsync(before.Grown(), new Progress<string>(), default);
+        Assert.Equal((8, 600, true), (grown.ProfileSlots, grown.Files.Count, grown.Ready));
+        Assert.Equal(before.Lists, grown.Lists.Take(16));
+        Assert.Equal(before.Files, grown.Files.Take(300));
+        _host.Writes.Clear();
+        var result = await Publish();
+        Assert.Equal((0, 0, 0, false), (result.FilesWritten, result.VideosWritten, result.ListsWritten, result.NewLayout));
+        Assert.Equal(["Main gallery"], Listed);
     }
 
     private Task<DynamicPublishResult> PublishWithReview() =>

@@ -466,6 +466,42 @@ public partial class MainWindow : Window
         new Views.BestPhotosWindow(vm) { Owner = this }.ShowDialog();
     }
 
+    private Views.GalleryProfilesWindow? _galleriesWindow;
+
+    private void GalleriesButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (DataContext is not MainViewModel vm) return;
+        if (!vm.CanOpenBestPhotos) { vm.StatusMessage = "Still loading. Try again in a moment."; return; }
+        HidePreviewOverlay();
+        if (_galleriesWindow is not null) { _galleriesWindow.Activate(); return; }
+        _galleriesWindow = new Views.GalleryProfilesWindow(vm) { Owner = this };
+        _galleriesWindow.Closed += (_, _) => _galleriesWindow = null;
+        _galleriesWindow.Show();
+    }
+
+    /// <summary>Lists the galleries with a tick for those that have the photo, or the whole selection.</summary>
+    private void PhotoMenu_Opened(object sender, RoutedEventArgs e)
+    {
+        if (sender is not ContextMenu menu || menu.DataContext is not PhotoViewModel photo || DataContext is not MainViewModel vm) return;
+        if (menu.Items.OfType<MenuItem>().FirstOrDefault(m => m.Tag as string == "Galleries") is not { } galleries) return;
+        var list = vm.GalleryProfileList;
+        galleries.Visibility = list.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
+        galleries.Items.Clear();
+        if (list.Count < 2) return;
+        var photos = vm.InfoTargets(photo);
+        foreach (var gallery in list)
+        {
+            bool? has = MainViewModel.AreInProfile(photos, gallery.Slot);
+            var item = new MenuItem
+            {
+                // an underscore would become a shortcut
+                Header = new TextBlock { Text = gallery.Name + (gallery.Hidden ? " (hidden)" : "") + (has is null ? " (some of the selected)" : "") }, IsChecked = has == true,
+            };
+            item.Click += async (_, _) => await vm.PutInProfileAsync(photos, gallery.Slot, has != true);
+            galleries.Items.Add(item);
+        }
+    }
+
     private void CleanUpGalleryButton_Click(object sender, RoutedEventArgs e)
     {
         if (DataContext is not MainViewModel vm) return;

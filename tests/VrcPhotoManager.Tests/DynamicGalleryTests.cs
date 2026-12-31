@@ -28,7 +28,7 @@ public class DynamicGalleryTests
     {
         var inUse = new[] { Layout(1, 1, new HungPhoto("a", 0, 0, 0, null)) };
         Assert.Equal(2, State().FreeFile(inUse, new HashSet<int> { 1 }));
-        Assert.Null(State().FreeFile(inUse, Enumerable.Range(1, 299).ToHashSet()));
+        Assert.Null(State().FreeFile(inUse, Enumerable.Range(1, DynamicState.FileSlots - 1).ToHashSet()));
     }
 
     [Fact]

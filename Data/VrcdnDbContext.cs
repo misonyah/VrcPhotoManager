@@ -102,6 +102,7 @@ public class VrcdnDbContext : DbContext
             entity.Property(p => p.RemovedInVrChatAt).HasColumnName("removed_in_vrchat_at");
             entity.Property(p => p.GalleryApprovedAt).HasColumnName("gallery_approved_at");
             entity.Property(p => p.RejectedInVrChatAt).HasColumnName("rejected_in_vrchat_at");
+            entity.Property(p => p.GalleryProfileMask).HasColumnName("gallery_profiles");
             entity.Property(p => p.Caption).HasColumnName("caption");
         });
 

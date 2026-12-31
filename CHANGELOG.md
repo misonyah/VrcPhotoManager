@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+### Several galleries
+
+- New "Galleries…" window: up to 8 sets of photos in one world, each with a name and a place in the list. You choose which
+  one new instances start with, and can hide one. The instance master switches between them inside the world.
+- Right-click photos > Galleries puts them in one or more, before or after uploading. The status filter can show one gallery.
+- A gallery world that is already set up needs "Make room for more galleries…" once, and one more world upload. The photos
+  that are online stay where they are.
+- An update no longer rewrites lists that didn't change.
+- Claude can list and change the galleries and put photos in them.
+
 ## 1.2.0
 
 ### New photos & QR codes

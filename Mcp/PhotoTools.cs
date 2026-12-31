@@ -107,6 +107,26 @@ public sealed class PhotoTools(ControlPipeClient client)
         CancellationToken cancel = default) =>
         CallAsync("update_gallery", new { confirm }, confirm ? null : ReplyTimeout, cancel);
 
+    [McpServerTool(Name = "gallery_profiles", Destructive = true, OpenWorld = true)]
+    [Description("The galleries of the user's VRChat world: sets of photos the instance master switches between. Lists them or changes one. Changes reach the world with update_gallery. Names are public. A photo nobody chose a gallery for is in the main gallery.")]
+    public Task<string> GalleryProfiles(
+        [Description("list (default), add (name), rename (gallery, name), up, down (order in the world), default (new instances start with it), hide (not online, photos and name), show, delete (needs confirm), make_room (once, for a gallery set up before there could be several: creates addresses on GitHub, needs confirm, and the world must be uploaded afterwards).")] string action = "list",
+        [Description("The gallery to change, by name.")] string? gallery = null,
+        [Description("The new name, for add and rename: at most 40 characters.")] string? name = null,
+        [Description("For delete and make_room: false (default) only tells what would happen. true = do it, when the user agreed.")] bool confirm = false,
+        CancellationToken cancel = default) =>
+        CallAsync("gallery_profiles", new { action, gallery, name, confirm }, action == "make_room" && confirm ? null : ReplyTimeout, cancel);
+
+    [McpServerTool(Name = "put_in_gallery", Destructive = true)]
+    [Description("Put photos in one of the world's galleries or take them out. A photo can be in several. Without files it acts on the selected photos. Call WITHOUT confirm for a preview; confirm: true when the user asked for it. The files stay on this PC and on VRCDN; photos that are not uploaded show up once they are.")]
+    public Task<string> PutInGallery(
+        [Description("The gallery's name.")] string gallery,
+        [Description("add (default), move (into this gallery only) or remove (from this gallery).")] string action = "add",
+        [Description("File names without folder. Leave out for the selected photos.")] string[]? files = null,
+        [Description("false (default) = preview only. true = do it.")] bool confirm = false,
+        CancellationToken cancel = default) =>
+        CallAsync("put_in_gallery", new { gallery, action, files, confirm }, ReplyTimeout, cancel);
+
     [McpServerTool(Name = "credit_photos", Destructive = true)]
     [Description("Set who took photos whose photographer is unknown, by file name. Photos with a recorded author, the user's own photos and credits set by hand are left alone and counted as already_known. Call WITHOUT confirm for a preview; confirm: true saves, when the user agreed or gave a rule that covers these photos. The gallery shows it after update_gallery.")]
     public Task<string> CreditPhotos(

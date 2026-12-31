@@ -6,7 +6,8 @@ using System.Text.RegularExpressions;
 
 namespace VrcPhotoManager.Services.Gallery.Dynamic;
 
-/// <summary>Something the user clicked in the gallery world. Id is DynamicLayout.ShortId.</summary>
+/// <summary>Something the user clicked in the gallery world. Id is DynamicLayout.ShortId, or the profile's
+/// slot in 12 hex digits for Default.</summary>
 public sealed record WorldDecision(DateTime Utc, GalleryDecision Decision, string Id);
 
 /// <summary>How far one VRChat log was read, and the world its client was in at that point.</summary>
@@ -85,6 +86,6 @@ public sealed partial class GalleryLogReader(string folder, string buildingId, s
     [GeneratedRegex(@"^\[Behaviour\] (?:Destination set: |Joining )(wrld_[0-9a-f-]{36})")]
     private static partial Regex WorldPattern();
 
-    [GeneratedRegex(@"^\[PhotoGallery\] (?<what>remove|approve|reject) (?<building>[0-9a-f]{32}) (?<id>[0-9a-f]{12})$")]
+    [GeneratedRegex(@"^\[PhotoGallery\] (?<what>remove|approve|reject|default) (?<building>[0-9a-f]{32}) (?<id>[0-9a-f]{12})$")]
     private static partial Regex DecisionPattern();
 }

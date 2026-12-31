@@ -155,9 +155,11 @@ public partial class MainViewModel : INotifyPropertyChanged
     public string StatusFilter
     {
         get => _statusFilter;
-        set { _statusFilter = value; OnPropertyChanged(); OnUserFilterChanged(); }
+        set { _statusFilter = value ?? "All"; OnPropertyChanged(); OnUserFilterChanged(); }
     }
-    public string[] StatusFilterOptions { get; } = ["All", "NotUploaded", "Uploading", "Uploaded", "Failed", StatusInGallery, StatusNotInGallery, StatusBlocked, StatusBlockedOnline, StatusRemovedInVrChat, StatusUnreadable];
+    public string[] StatusFilterOptions => [.. FixedStatusOptions, .. GalleryProfileList is { Count: > 1 } list ? list.Select(p => StatusProfile + p.Name) : []];
+    private const string StatusProfile = "Gallery: ";
+    private static readonly string[] FixedStatusOptions = ["All", "NotUploaded", "Uploading", "Uploaded", "Failed", StatusInGallery, StatusNotInGallery, StatusBlocked, StatusBlockedOnline, StatusRemovedInVrChat, StatusUnreadable];
     private const string StatusBlocked = "Blocked";
     private const string StatusInGallery = "In the gallery";
     private const string StatusNotInGallery = "On VRCDN, not in the gallery";
@@ -925,6 +927,7 @@ public partial class MainViewModel : INotifyPropertyChanged
         // second pass needed.
         _ratingFilter = _repo.GetStringSetting(SettingsKeys.RatingFilter) ?? _ratingFilter;
         _statusFilter = _repo.GetStringSetting(SettingsKeys.StatusFilter) ?? _statusFilter;
+        if (_statusFilter.StartsWith(StatusProfile, StringComparison.Ordinal) && !StatusFilterOptions.Contains(_statusFilter)) _statusFilter = "All";
         _uploadCropModeFilter = _repo.GetStringSetting(SettingsKeys.UploadCropModeFilter) ?? _uploadCropModeFilter;
         _avatarTypeFilter = _repo.GetStringSetting(SettingsKeys.AvatarTypeFilter) ?? _avatarTypeFilter;
         _faceCountFilter = _repo.GetStringSetting(SettingsKeys.FaceCountFilter) ?? _faceCountFilter;
@@ -2853,6 +2856,8 @@ public partial class MainViewModel : INotifyPropertyChanged
                 StatusUnreadable => filtered.Where(p => p.Model.RemoteId is { } id && _galleryChanges?.IsUnreadable(id) == true),
                 StatusRemovedInVrChat => filtered.Where(p => p.OutOfGalleryText is not null),
                 StatusBlockedOnline => filtered.Where(p => p.BlockReason is not null && p.RemoteStatus == RemoteStatus.Uploaded),
+                _ when StatusFilter.StartsWith(StatusProfile, StringComparison.Ordinal) =>
+                    GalleryProfileList.FirstOrDefault(p => StatusProfile + p.Name == StatusFilter) is { } gallery ? filtered.Intersect(InProfile(gallery.Slot)) : [],
                 _ => filtered.Where(p => p.RemoteStatus.ToString() == StatusFilter),
             };
         }

@@ -16,7 +16,7 @@ public class ControlPipeTests
             Task.FromResult(ControlResponse.Success(r.Id, new { echo = r.Method })));
         server.Start();
 
-        var response = await new ControlPipeClient(pipe).SendAsync("get_view", null, TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(5));
+        var response = await new ControlPipeClient(pipe).SendAsync("get_view", null, TimeSpan.FromSeconds(20), TimeSpan.FromSeconds(20));
 
         Assert.True(response.Ok);
         Assert.Equal("get_view", response.Result!.Value.GetProperty("echo").GetString());

@@ -199,6 +199,10 @@ public class Photo
     public DateTime? GalleryApprovedAt { get; set; }
     public DateTime? RejectedInVrChatAt { get; set; }
 
+    /// <summary>The gallery profiles that show this photo, one bit per slot (see GalleryProfiles). Null: never chosen, so
+    /// the main gallery; 0: none.</summary>
+    public int? GalleryProfileMask { get; set; }
+
     /// <summary>
     /// Only ever populated by a query that deliberately projects it (never loading the
     /// Thumbnail blob for the whole library at once) - not a real column.

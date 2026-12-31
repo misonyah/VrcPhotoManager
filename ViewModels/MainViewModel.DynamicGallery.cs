@@ -76,6 +76,12 @@ public partial class MainViewModel
                 + $"This creates {state.MissingSlots} secret gists on your GitHub account, empty for now. Anyone who has the address of a secret gist can open it.\n\n"
                 + "Afterwards, build and upload the world once more with the file this saves.",
                 "Set up dynamic gallery", MessageBoxButton.OKCancel, MessageBoxImage.Question) != MessageBoxResult.OK) { StatusMessage = "Setup cancelled."; return; }
+        await CreateAddressesAsync(service, video, state, progress);
+    }
+
+    /// <summary>Creates what is missing and writes the file the world is built from.</summary>
+    private async Task CreateAddressesAsync(DynamicGalleryService service, VideoOutput? video, DynamicState state, IProgress<string> progress)
+    {
         state = await Task.Run(() => service.SetUpAsync(state, progress, _shutdownCts.Token));
         string path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), GalleryBuildingFile.FileName);
         File.WriteAllText(path, GalleryBuildingFile.Serialize(state, video?.Host.BaseUrl, _profileLookup?.GetSelf()?.DisplayName));
@@ -92,13 +98,13 @@ public partial class MainViewModel
     /// <summary>For Claude's update_gallery: what an update would change, or the update itself. Nothing is asked in the window.</summary>
     private async Task<object> UpdateGalleryForControlAsync(bool confirm)
     {
-        if (DynamicState.Load(_repo) is not { Ready: true } state) throw new ControlException("The dynamic gallery is not set up yet. The user does that once, with the button in the app.");
+        if (DynamicState.Load(_repo) is not { Ready: true }) throw new ControlException("The dynamic gallery is not set up yet. The user does that once, with the button in the app.");
         if (!confirm)
         {
             var settings = GallerySettings.Load(_repo);
-            var before = state.Layouts.MaxBy(l => l.Number)?.Photos.Select(p => p.RemoteId).ToHashSet() ?? [];
-            var now = GalleryPhotos.Candidates(_repo, settings.Ratings, _selfUserId).Select(c => c.Photo.RemoteId).ToHashSet();
-            return new { preview = true, photos = now.Count, added = now.Count(id => !before.Contains(id)), removed = before.Count(id => !now.Contains(id)), new_photos_need_approval = settings.Review };
+            var c = GalleryChanges.Find(_repo, _selfUserId)!;
+            return new { preview = true, photos = c.Shown.Count - c.ToRemove.Count + c.ToAdd.Count, added = c.ToAdd.Count, removed = c.ToRemove.Count, moved_between_galleries = c.Moved,
+                galleries_changed = c.ProfilesChanged, new_photos_need_approval = settings.Review };
         }
         if (_vrcdnBusy) throw new ControlException("An upload or removal is running. Try again when it is done.");
         if (BeginGalleryRun() is not { } token) throw new ControlException(StatusMessage);
@@ -127,8 +133,8 @@ public partial class MainViewModel
         {
             var doc = await Task.Run(() =>
             {
-                List<string> shown = DynamicState.Load(_repo)?.Layouts.MaxBy(l => l.Number)?.Photos.Select(p => p.RemoteId).ToList()
-                    ?? [.. GalleryPhotos.Candidates(_repo, GallerySettings.Load(_repo).Ratings, _selfUserId).Select(c => c.Photo.RemoteId)];
+                List<string> shown = DynamicState.Load(_repo) is { Layouts.Count: > 0 } state ? [.. state.ShownNow()]
+                    : [.. GalleryPhotos.Candidates(_repo, GallerySettings.Load(_repo).Ratings, _selfUserId).Select(c => c.Photo.RemoteId)];
                 var made = GalleryPeople.Build(DateTimeOffset.UtcNow.ToString("yyyy-MM-dd'T'HH:mm:sszzz", System.Globalization.CultureInfo.InvariantCulture),
                     GalleryPeople.GetOrCreateSalt(_repo), GalleryPeopleSettings.Load(_repo).Iterations,
                     new GalleryPeopleSource(_repo, _faces, () => _profileLookup?.GetAllNamesSeen() ?? []).Load(), shown);
@@ -183,6 +189,10 @@ public partial class MainViewModel
             string? saved = _repo.GetStringSetting(SettingsKeys.GalleryLogPositions);
             var positions = GalleryLogReader.LoadPositions(saved);
             var decisions = new GalleryLogReader(GalleryLogReader.DefaultFolder, state.BuildingId, world).Read(positions);
+            var profiles = GalleryProfiles.Load(_repo);
+            int? start = decisions.Where(d => d.Decision == GalleryDecision.Default).Select(d => (int?)Convert.ToInt64(d.Id, 16)).LastOrDefault(s => profiles.Visible.Any(p => p.Slot == s));
+            bool newStart = start is not null && start != profiles.Default;
+            if (newStart) (profiles with { Default = start!.Value }).Save(_repo);
             var ids = decisions.Count == 0 ? [] : decisions.Select(d => d.Decision).Distinct().ToDictionary(k => k,
                 k => state.Decidable(k).ToLookup(DynamicLayout.ShortId, StringComparer.Ordinal));
             var rows = decisions.Count == 0 ? null : _repo.GetAll().Where(p => p.RemoteId is not null).ToLookup(p => p.RemoteId!, p => p.Id, StringComparer.Ordinal);
@@ -197,7 +207,7 @@ public partial class MainViewModel
             // Only after the decisions are stored, so none is lost.
             string now = System.Text.Json.JsonSerializer.Serialize(positions);
             if (now != saved) _repo.SetStringSetting(SettingsKeys.GalleryLogPositions, now);
-            return (done, done.Count > 0);
+            return (done, done.Count > 0 || newStart);
         });
 
         if (changed)
@@ -207,7 +217,7 @@ public partial class MainViewModel
                 foreach (long id in rows)
                     byId.GetValueOrDefault(id)?.ShowGalleryDecision(d.Decision, d.Utc);
             _publishDecisionsAt = DateTime.UtcNow + QuietBeforePublish;
-            StatusMessage = $"{decided.Count} decisions from VRChat noted. The gallery updates in a minute.";
+            StatusMessage = (decided.Count > 0 ? $"{decided.Count} decisions from VRChat noted." : "The gallery that new instances start with was changed in VRChat.") + " The gallery updates in a minute.";
         }
         if (_publishDecisionsAt is not { } at || DateTime.UtcNow < at || _galleryExportRunning || _vrcdnBusy) return;
         if (BeginGalleryRun() is not { } token) { _publishDecisionsAt = DateTime.UtcNow + RetryAfter; return; }
@@ -215,8 +225,7 @@ public partial class MainViewModel
         bool ok = await RunDynamicGalleryAsync(token, async (service, settings, _, _, progress) =>
         {
             // Nobody asked to publish other new photos, unless uploads go there by themselves: without the review room they wait for "Update gallery".
-            var latest = DynamicState.Load(_repo)!;
-            var shown = latest.Layouts.MaxBy(l => l.Number)?.Photos.Select(p => p.RemoteId).ToHashSet() ?? [];
+            var shown = DynamicState.Load(_repo)!.ShownNow();
             var hide = settings.Review || _publishUploads ? [] : _repo.GetGalleryCandidates().Where(p => p.GalleryApprovedAt is null && !shown.Contains(p.RemoteId!)).Select(p => p.RemoteId!).ToHashSet();
             await PublishDynamicGalleryAsync(service, settings, hide, progress);
         });
