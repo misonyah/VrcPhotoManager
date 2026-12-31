@@ -108,9 +108,9 @@ public sealed class PhotoTools(ControlPipeClient client)
         CallAsync("update_gallery", new { confirm }, confirm ? null : ReplyTimeout, cancel);
 
     [McpServerTool(Name = "gallery_profiles", Destructive = true, OpenWorld = true)]
-    [Description("The galleries of the user's VRChat world: sets of photos the instance master switches between. Lists them or changes one. Changes reach the world with update_gallery. Names are public. A photo nobody chose a gallery for is in the main gallery.")]
+    [Description("The galleries of the user's VRChat world: sets of photos the instance master switches between. Lists them or changes one. Changes reach the world with update_gallery. A new gallery is not public until action show; then anyone can see its name and photos, so only on the user's request. A photo nobody chose a gallery for is in the main gallery.")]
     public Task<string> GalleryProfiles(
-        [Description("list (default), add (name), rename (gallery, name), up, down (order in the world), default (new instances start with it), hide (not online, photos and name), show, delete (needs confirm), make_room (once, for a gallery set up before there could be several: creates addresses on GitHub, needs confirm, and the world must be uploaded afterwards).")] string action = "list",
+        [Description("list (default), add (name), rename (gallery, name), up, down (order in the world), default (new instances start with it), hide (not in the world, photos and name), show (make it public), delete (needs confirm), make_room (once, for a gallery set up before there could be several: creates addresses on GitHub, needs confirm, and the world must be uploaded afterwards).")] string action = "list",
         [Description("The gallery to change, by name.")] string? gallery = null,
         [Description("The new name, for add and rename: at most 40 characters.")] string? name = null,
         [Description("For delete and make_room: false (default) only tells what would happen. true = do it, when the user agreed.")] bool confirm = false,

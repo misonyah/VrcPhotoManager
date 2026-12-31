@@ -9,7 +9,10 @@ using VrcPhotoManager.Services.Gallery.Dynamic;
 namespace VrcPhotoManager.ViewModels;
 
 /// <summary>One gallery in the Galleries window.</summary>
-public sealed record GalleryProfileRow(int Slot, string Name, bool IsDefault, bool Hidden, string Photos, bool CanMoveUp, bool CanMoveDown, bool CanDelete);
+public sealed record GalleryProfileRow(int Slot, string Name, bool IsDefault, bool Hidden, string Photos, bool CanMoveUp, bool CanMoveDown, bool CanDelete)
+{
+    public bool Public => !Hidden;
+}
 
 /// <summary>Several galleries in one world: their names, order and default, and which photos each has.</summary>
 public partial class MainViewModel
@@ -20,7 +23,7 @@ public partial class MainViewModel
     public string GalleryProfilesSummary { get; private set; } = "";
     public string? AddProfileProblem { get; private set; }
     public bool CanAddProfile => AddProfileProblem is null;
-    public string AddProfileTooltip => AddProfileProblem ?? "Adds an empty gallery. Put photos in it with a right-click in the main window.";
+    public string AddProfileTooltip => AddProfileProblem ?? "Adds an empty gallery. Nobody else sees it until you tick Public.";
     /// <summary>The gallery was set up before a world could have more than one, or making room was stopped halfway.</summary>
     public bool NeedsRoomForProfiles => DynamicState.Load(_repo) is { } s && (s.Ready || s.ProfileSlots > 1) && s.Grown().MissingSlots > 0;
 
@@ -86,7 +89,7 @@ public partial class MainViewModel
             added = made.Added;
             return made.Profiles;
         });
-        StatusMessage = $"Added \u201c{added!.Name}\u201d. Put photos in it: right-click a photo > Galleries. Visitors see it once it has photos and the gallery is updated.";
+        StatusMessage = $"Added \u201c{added!.Name}\u201d. Put photos in it: right-click a photo > Galleries. Only you can see it, here in the app, until you tick Public.";
         return added;
     }
 
@@ -134,10 +137,10 @@ public partial class MainViewModel
         var remote = photos.Select(p => p.Model.RemoteId).OfType<string>().ToHashSet(StringComparer.Ordinal);
         var all = _allPhotos.Where(p => p.Model.RemoteId is { } id && remote.Contains(id)).Concat(photos).Distinct();
         SaveMasks(all.Select(p => (p, add ? GalleryProfiles.MaskOf(p.Model) | 1 << slot : GalleryProfiles.MaskOf(p.Model) & ~(1 << slot))).ToList());
-        string name = GalleryProfileList.First(p => p.Slot == slot).Name;
+        var profile = GalleryProfileList.First(p => p.Slot == slot);
         int nowhere = photos.Count(p => p.Model.GalleryProfileMask == 0);
-        StatusMessage = $"{Count(photos.Count)} {(add ? "put in" : "taken out of")} \u201c{name}\u201d."
-            + (nowhere > 0 ? $" {nowhere} in no gallery now." : "") + (UpdateGalleryByItself ? " The gallery updates in a minute." : " Update the gallery to show it in the world.");
+        StatusMessage = $"{Count(photos.Count)} {(add ? "put in" : "taken out of")} \u201c{profile.Name}\u201d."
+            + (nowhere > 0 ? $" {nowhere} in no gallery now." : "") + (profile.Hidden && add ? " It isn't public: tick Public in Galleries… to show it in the world." : UpdateGalleryByItself ? " The gallery updates in a minute." : " Update the gallery to show it in the world.");
         UpdateGalleryAfterUpload();
         await RefreshPublishAsync();
     }

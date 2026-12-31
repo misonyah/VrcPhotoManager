@@ -6,7 +6,7 @@ using VrcPhotoManager.Models;
 namespace VrcPhotoManager.Services.Gallery.Dynamic;
 
 /// <summary>A set of photos the visitors can choose in the gallery world. Slot is its place among the addresses and never
-/// changes. A hidden one is not online: neither its photos nor its name.</summary>
+/// changes. A hidden one is not public: neither its photos nor its name are in the world.</summary>
 public sealed record GalleryProfile(int Slot, string Name, bool Hidden = false);
 
 /// <summary>The profiles in the order the world lists them. New instances start with Default.</summary>
@@ -31,12 +31,12 @@ public sealed record GalleryProfiles(IReadOnlyList<GalleryProfile> List, int Def
     /// <summary>The profile new instances start with: the chosen one, or the first that is online.</summary>
     public int? Start(IReadOnlyCollection<int> online) => online.Contains(Default) ? Default : List.Select(p => (int?)p.Slot).FirstOrDefault(s => online.Contains(s!.Value));
 
-    /// <summary>With one more at the end, or null when all slots are taken.</summary>
+    /// <summary>With one more at the end, or null when all slots are taken. It is hidden until the user makes it public.</summary>
     public (GalleryProfiles Profiles, GalleryProfile Added)? Add(string name, int slots)
     {
         int slot = Enumerable.Range(0, Math.Min(slots, Slots)).FirstOrDefault(s => List.All(p => p.Slot != s), -1);
         if (slot < 0) return null;
-        var added = new GalleryProfile(slot, CleanName(name));
+        var added = new GalleryProfile(slot, CleanName(name), Hidden: true);
         return (this with { List = [.. List, added] }, added);
     }
 

@@ -9,7 +9,7 @@
         <StackPanel DockPanel.Dock="Top" Margin="0,0,0,8">
             <TextBlock Text="{Binding GalleryProfilesSummary}" TextWrapping="Wrap" />
             <TextBlock TextWrapping="Wrap" Foreground="Gray" FontSize="11" Margin="0,4,0,0"
-                       Text="The instance master chooses one of these on a board in the hall, and everyone there sees it. The names are public. To put photos in a gallery: right-click them in the main window > Galleries." />
+                       Text="The instance master chooses one of these on a board in the hall, and everyone there sees it. A new gallery is only here in the app until you tick Public; then anyone in the world can see its name and photos. To put photos in a gallery: right-click them in the main window > Galleries." />
         </StackPanel>
         <DockPanel DockPanel.Dock="Bottom" Margin="0,8,0,0" LastChildFill="False">
             <TextBox x:Name="NewNameBox" DockPanel.Dock="Left" Width="200" MaxLength="40" VerticalContentAlignment="Center" IsEnabled="{Binding CanAddProfile}"
@@ -33,8 +33,8 @@
                                 <Button DockPanel.Dock="Right" Content="Delete…" Click="Delete_Click" IsEnabled="{Binding CanDelete}" Padding="8,3" Margin="6,0,0,0"
                                         ToolTip="Deletes this gallery, not its photos. The main gallery can only be hidden: it takes the photos nobody chose a gallery for." ToolTipService.ShowOnDisabled="True" />
                                 <Button DockPanel.Dock="Right" Content="Show photos" Click="Show_Click" Padding="8,3" Margin="10,0,0,0" ToolTip="Shows only this gallery's photos in the main window." />
-                                <CheckBox DockPanel.Dock="Right" Content="Hidden" IsChecked="{Binding Hidden, Mode=OneWay}" Click="Hidden_Click" VerticalAlignment="Center" Margin="12,0,0,0"
-                                          ToolTip="Takes this gallery out of the world with the next update: its photos and its name. It keeps its photos here." />
+                                <CheckBox DockPanel.Dock="Right" Content="Public" IsChecked="{Binding Public, Mode=OneWay}" Click="Hidden_Click" VerticalAlignment="Center" Margin="12,0,0,0"
+                                          ToolTip="Ticked: anyone in the world can see this gallery. Not ticked: the next update takes its photos and its name out of the world, and it stays here in the app." />
                                 <RadioButton DockPanel.Dock="Right" Content="Start with this" GroupName="Start" IsChecked="{Binding IsDefault, Mode=OneWay}" Click="Default_Click" VerticalAlignment="Center" Margin="12,0,0,0"
                                              ToolTip="New instances of the world show this gallery first. Instances that are open keep what they show." />
                                 <TextBlock DockPanel.Dock="Right" Text="{Binding Photos}" Foreground="Gray" VerticalAlignment="Center" Margin="10,0,0,0" />

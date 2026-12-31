@@ -286,12 +286,13 @@ public sealed class DynamicGalleryServiceTests : IDisposable
     private void Change(Func<GalleryProfiles, GalleryProfiles> change) => change(GalleryProfiles.Load(_db.Photos)).Save(_db.Photos);
     private static HashSet<string> Ids(params string[] ids) => [.. ids.Select(Id)];
 
-    private async Task WithScenery()
+    private async Task WithScenery(bool isPublic = true)
     {
         await SetUp();
         for (int i = 0; i < 4; i++) Add($"r{i}", i);
         await Publish();
         Change(p => p.Add("Scenery", 8)!.Value.Profiles);
+        if (isPublic) Change(p => p.With(p.List[1] with { Hidden = false }));
         Add("s0", 20); Add("s1", 21);
         Put(2, "s0", "s1");
         Put(3, "r0");
@@ -333,6 +334,19 @@ public sealed class DynamicGalleryServiceTests : IDisposable
         Assert.Equal(["Scenery", "Main gallery"], Listed);
         Assert.Equal((1, 1), (Profiles.GetProperty("default").GetInt32(), Newest)); // the old address still names the main gallery
         Assert.False(GalleryChanges.Find(_db.Photos, "usr_self")!.Any);
+    }
+
+    [Fact]
+    public async Task ANewGallery_IsNotPublic_UntilTheUserSaysSo()
+    {
+        await WithScenery(isPublic: false);
+        await Publish();
+        Assert.Equal(["Main gallery"], Listed);
+        Assert.DoesNotContain(State.Layouts, l => DynamicState.ProfileOf(l.Number) == 1);
+        Assert.DoesNotContain("Scenery", System.Text.Encoding.UTF8.GetString(_host.Files[ProfileList.FileName]));
+        Change(p => p.With(p.List[1] with { Hidden = false }));
+        await Publish();
+        Assert.Equal(["Main gallery", "Scenery"], Listed);
     }
 
     [Fact]
