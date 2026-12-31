@@ -1436,6 +1436,7 @@ public partial class MainViewModel : INotifyPropertyChanged
             var model = new Photo { Id = id, LocalPath = path, FileSize = info.Length, Mtime = info.LastWriteTimeUtc.ToOADate(), LibraryId = libraryId };
             existing = new PhotoViewModel(model, _repo, _libraries);
             AddPhoto(existing);
+            KeepOutOfGalleries(existing);
         }
 
         // Re-checks photos that previously found real metadata but predate the

@@ -1,0 +1,42 @@
+<Window x:Class="VrcPhotoManager.Views.GooglePhotosWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Google Photos" Width="600" Height="500" MinWidth="520" MinHeight="420">
+    <Window.Resources>
+        <BooleanToVisibilityConverter x:Key="WhenTrue" />
+    </Window.Resources>
+    <DockPanel Margin="12">
+        <TextBlock DockPanel.Dock="Top" Text="{Binding GoogleStatus}" TextWrapping="Wrap" FontWeight="SemiBold" AutomationProperties.LiveSetting="Polite" />
+        <TextBlock DockPanel.Dock="Top" TextWrapping="Wrap" Foreground="Gray" FontSize="11" Margin="0,4,0,8"
+                   Text="Google lets an app read only the photos you pick on its own page. They are copied to this PC without their location, start in no gallery, and nothing is uploaded until you do that yourself." />
+        <WrapPanel DockPanel.Dock="Top">
+            <Button Content="1  Choose client file…" Click="File_Click" IsEnabled="{Binding CanChooseGoogleFile}" Padding="10,5" Margin="0,0,6,6"
+                    ToolTip="{Binding GoogleFileTooltip}" ToolTipService.ShowOnDisabled="True" />
+            <Button Content="{Binding GoogleLoginButton}" Click="LogIn_Click" IsEnabled="{Binding CanLogInToGoogle}" Padding="10,5" Margin="0,0,6,6"
+                    ToolTip="{Binding GoogleLoginTooltip}" ToolTipService.ShowOnDisabled="True" />
+            <Button Content="3  Pick photos…" Click="Pick_Click" IsEnabled="{Binding CanPickGooglePhotos}" Padding="10,5" Margin="0,0,6,6" FontWeight="Bold"
+                    ToolTip="{Binding GooglePickTooltip}" ToolTipService.ShowOnDisabled="True" />
+            <Button Content="Stop" Click="Stop_Click" Padding="10,5" Margin="0,0,6,6" Visibility="{Binding GoogleBusy, Converter={StaticResource WhenTrue}}"
+                    ToolTip="Stops. Photos that were downloaded stay." />
+            <Button Content="Show these photos" Click="Show_Click" Padding="10,5" Margin="0,0,6,6" Visibility="{Binding CanShowGooglePhotos, Converter={StaticResource WhenTrue}}"
+                    ToolTip="Shows only the photos from Google Photos in the main window." />
+        </WrapPanel>
+        <DockPanel DockPanel.Dock="Bottom" Margin="0,8,0,0" LastChildFill="False">
+            <Button DockPanel.Dock="Left" Content="Log out and forget…" Click="Forget_Click" IsEnabled="{Binding CanForgetGoogle}" Padding="10,4"
+                    ToolTip="{Binding GoogleForgetTooltip}" ToolTipService.ShowOnDisabled="True" />
+            <Button DockPanel.Dock="Right" Content="Close" Click="Close_Click" Padding="10,4" IsCancel="True" ToolTip="A download goes on after closing." />
+        </DockPanel>
+        <Expander x:Name="Help" Header="How to make the client file (once, about 5 minutes)" Margin="0,6,0,0">
+            <ScrollViewer VerticalScrollBarVisibility="Auto">
+                <StackPanel Margin="4,6,4,0">
+                    <TextBlock TextWrapping="Wrap" Margin="0,0,0,6">1. <Hyperlink Click="Link_Click" Tag="https://console.cloud.google.com/projectcreate">Make a project</Hyperlink> at Google Cloud. Any name will do.</TextBlock>
+                    <TextBlock TextWrapping="Wrap" Margin="0,0,0,6">2. Enable the <Hyperlink Click="Link_Click" Tag="https://console.cloud.google.com/apis/library/photospicker.googleapis.com">Google Photos Picker API</Hyperlink> in that project.</TextBlock>
+                    <TextBlock TextWrapping="Wrap" Margin="0,0,0,6">3. Fill in the <Hyperlink Click="Link_Click" Tag="https://console.cloud.google.com/auth/overview">consent screen</Hyperlink>: audience External. Then add your own address under Audience &gt; Test users.</TextBlock>
+                    <TextBlock TextWrapping="Wrap" Margin="0,0,0,6">4. <Hyperlink Click="Link_Click" Tag="https://console.cloud.google.com/auth/clients/create">Create a client</Hyperlink> of the type Desktop app and download its JSON file.</TextBlock>
+                    <TextBlock TextWrapping="Wrap" Margin="0,0,0,6">5. Choose that file here with button 1. Keep it to yourself.</TextBlock>
+                    <TextBlock TextWrapping="Wrap" Foreground="Gray" FontSize="11">Google warns that it hasn't checked the app. That is right: it is your own. While the app is in testing, you log in again after 7 days.</TextBlock>
+                </StackPanel>
+            </ScrollViewer>
+        </Expander>
+    </DockPanel>
+</Window>

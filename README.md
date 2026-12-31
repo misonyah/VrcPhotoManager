@@ -28,6 +28,9 @@ upload status per photo, instead of blanket-uploading a whole library by filter 
 - **QR codes** — new photos are checked for QR codes, and **QR Codes…** lists what was found, newest
   first, with buttons to open or copy the link. Older photos are checked when you ask for it, and no
   photo is read twice. Uses [zxing-cpp](https://github.com/zxing-cpp/zxing-cpp) on your own PC.
+- **Google Photos** — pick photos on Google's own page and the app copies them to
+  `Pictures\Google Photos`, without their location. Google gives apps no access to the rest of the library. It
+  needs your own free Google app; **Google Photos…** explains the steps.
 - **Filter & sort** — by rating, upload status, detected-face count, VRCX-recorded world
   occupancy, and face-match suggestion confidence. The player filter is a fuzzy, Unicode-
   tolerant autocomplete search (matches stylized VRChat names and recorded aliases, not just
@@ -374,8 +377,9 @@ With the world's ID in Settings > Upload & Sharing, and the app running on the P
 
 **Galleries…** is for more than one set of photos in the same world, say your own photos and a set of landscapes. Give each a name and an order, and choose which
 one a new instance starts with. Right-click photos > **Galleries** puts them in one or more; a photo you never sorted is in the main gallery. In the world, the instance master (or you)
-switches on a board, and everyone there sees the change. Hiding a gallery takes its photos and its name offline with the next update. All names are public, and so
-is every photo in a gallery that isn't hidden. A gallery that was set up by an older version first needs **Make room for more galleries…**, and one more world upload.
+switches on a board, and everyone there sees the change. A new gallery stays in the app until you tick **Public**; from then on
+anyone in the world can see its name and photos. Unticking it takes both out of the world with the next update. A gallery that
+was set up by an older version first needs **Make room for more galleries…**, and one more world upload.
 
 **Clean Up Gallery** suggests photos to take out: the same shot more than once, QR codes, prints, one plain background colour, avatar errors, very dark
 and blurry ones. Click the ones to remove. Nothing is marked beforehand, files on this PC and on VRCDN stay, and **Put back in the gallery** undoes it.

@@ -2,10 +2,15 @@
 
 ## Unreleased
 
+### Google Photos
+
+- New "Google Photos…" window: pick photos on Google's own page and the app copies them to this PC, upright, with their date and
+  without their location. They start in no gallery. It needs your own free Google app; the window explains the steps.
+
 ### Several galleries
 
 - New "Galleries…" window: up to 8 sets of photos in one world, each with a name and a place in the list. You choose which
-  one new instances start with, and can hide one. The instance master switches between them inside the world.
+  one new instances start with. A new gallery is private until you tick Public. The instance master switches between them inside the world.
 - Right-click photos > Galleries puts them in one or more, before or after uploading. The status filter can show one gallery.
 - A gallery world that is already set up needs "Make room for more galleries…" once, and one more world upload. The photos
   that are online stay where they are.
@@ -15,6 +20,7 @@
 ### Fixed
 
 - Photos without a VRChat file name, like a camera photo, were dated 1 January 1970. They now have the date of the file.
+- After an upload, such a photo was marked as uploaded but its address on VRCDN was never found, so it stayed out of the gallery.
 
 ## 1.2.0
 

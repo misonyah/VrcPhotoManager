@@ -591,6 +591,8 @@
                             ToolTip="{Binding ScanLibraryTooltip}" />
                     <Button Style="{StaticResource PanelButton}" Tag="&#xED14;" Content="QR Codes…" Click="QrCodesButton_Click" Margin="2,0,2,6"
                             ToolTip="QR codes found in your photos, newest first, with their links. New photos are checked by themselves." />
+                    <Button Style="{StaticResource PanelButton}" Tag="&#xE753;" Content="Google Photos…" Click="GooglePhotosButton_Click" Margin="2,0,2,6"
+                            ToolTip="Copy photos from Google Photos to this PC. You pick them on Google's page." />
                     <Button Style="{StaticResource PanelButton}" Tag="&#xE76E;" Content="Detect Faces" Command="{Binding ScanFacesCommand}" Margin="2,0,2,6"
                             ToolTip="{Binding ScanFacesTooltip}" />
                     <Button Style="{StaticResource PanelButton}" Tag="&#xEA80;" Content="Suggest Faces" Command="{Binding SuggestFacesCommand}" Margin="2,0,2,6"

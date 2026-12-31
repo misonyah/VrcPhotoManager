@@ -467,6 +467,18 @@ public partial class MainWindow : Window
     }
 
     private Views.GalleryProfilesWindow? _galleriesWindow;
+    private Views.GooglePhotosWindow? _googlePhotosWindow;
+
+    private void GooglePhotosButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (DataContext is not MainViewModel vm) return;
+        if (!vm.CanOpenBestPhotos) { vm.StatusMessage = "Still loading. Try again in a moment."; return; }
+        HidePreviewOverlay();
+        if (_googlePhotosWindow is not null) { _googlePhotosWindow.Activate(); return; }
+        _googlePhotosWindow = new Views.GooglePhotosWindow(vm) { Owner = this };
+        _googlePhotosWindow.Closed += (_, _) => _googlePhotosWindow = null;
+        _googlePhotosWindow.Show();
+    }
 
     private void GalleriesButton_Click(object sender, RoutedEventArgs e)
     {

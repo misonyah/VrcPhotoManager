@@ -20,6 +20,7 @@ public class CredentialStore
     private const string DiscordBotTokenKey = "discord_bot_token";
     private const string R2KeyKey = "r2_api_key";
     private const string McpHttpKeyKey = "mcp_http_key";
+    private const string GoogleAccountKey = "google_account";
 
     private readonly PhotoRepository _repo;
 
@@ -119,6 +120,18 @@ public class CredentialStore
     {
         if (_repo.GetSetting(R2KeyKey) is not { Length: > 0 } stored) return null;
         try { return JsonSerializer.Deserialize<Gallery.R2Key>(ProtectedData.Unprotect(stored, null, DataProtectionScope.CurrentUser)); }
+        catch (CryptographicException) { return null; }
+    }
+
+    /// <summary>The user's own Google app and its login, for Google Photos. DPAPI-only: it can only read photos the user picks. Null removes it.</summary>
+    public void SaveGoogleAccount(GooglePhotos.GoogleAccount? account) => _repo.SetSetting(GoogleAccountKey, account is null ? []
+        : ProtectedData.Protect(JsonSerializer.SerializeToUtf8Bytes(account), null, DataProtectionScope.CurrentUser));
+
+    /// <summary>Null when none is saved, or when it can't be decrypted (database copied from another account).</summary>
+    public GooglePhotos.GoogleAccount? LoadGoogleAccount()
+    {
+        if (_repo.GetSetting(GoogleAccountKey) is not { Length: > 0 } stored) return null;
+        try { return JsonSerializer.Deserialize<GooglePhotos.GoogleAccount>(ProtectedData.Unprotect(stored, null, DataProtectionScope.CurrentUser)); }
         catch (CryptographicException) { return null; }
     }
 
