@@ -40,4 +40,30 @@ public class SyncRemoteMatchesTests
         Assert.Empty(db.Photos.SyncRemoteMatches([(name, "new", "png", 10)], "example"));
         Assert.Equal("new", db.Photos.GetRemoteInfo(photo.Id).RemoteId);
     }
+
+    [Theory]
+    [InlineData("picsum01.png")]
+    [InlineData("picsum-01.png")]
+    [InlineData("Picsum_01_1536x1152.png")]
+    public void AnUploadedPhotoWithoutAVrChatName_IsFound(string name)
+    {
+        using var db = new TempDb();
+        var photo = db.AddUploadedPhoto("old", "picsum-01.jpg");
+        db.Photos.MarkPendingReupload(photo.Id, null);
+        db.Photos.UpdateRemoteStatus(photo.Id, Models.RemoteStatus.Uploaded);
+        Assert.Empty(db.Photos.SyncRemoteMatches([(name, "new", "png", 10)], "example"));
+        Assert.Equal("new", db.Photos.GetRemoteInfo(photo.Id).RemoteId);
+        Assert.Empty(db.Photos.SyncRemoteMatches([(name, "new", "png", 10)], "example")); // the next sync still knows it
+    }
+
+    [Fact]
+    public void AStrayFile_DoesNotClaimAPhotoThatWasNeverUploaded()
+    {
+        using var db = new TempDb();
+        var photo = db.AddUploadedPhoto("old", "holiday.jpg");
+        db.Photos.MarkPendingReupload(photo.Id, null);
+        db.Photos.UpdateRemoteStatus(photo.Id, Models.RemoteStatus.NotUploaded);
+        Assert.Equal(["Holiday.png"], db.Photos.SyncRemoteMatches([("Holiday.png", "x", "png", 10)], "example"));
+        Assert.Null(db.Photos.GetRemoteInfo(photo.Id).RemoteId);
+    }
 }

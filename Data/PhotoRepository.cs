@@ -853,6 +853,13 @@ public class PhotoRepository
 
     public static string? LocalNameKey(string localPath) => TryParseLocalNameKey(localPath);
 
+    /// <summary>The letters and digits of a file name, which is what VRCDN's rewriting of names leaves alone. Null without any.</summary>
+    private static string? PlainNameKey(string fileName)
+    {
+        string key = string.Concat(Path.GetFileNameWithoutExtension(fileName).Where(char.IsAsciiLetterOrDigit)).ToLowerInvariant();
+        return key.Length == 0 ? null : key;
+    }
+
     private static string? TryParseLocalNameKey(string localPath)
     {
         var m = Services.Gallery.CaptureTime.MatchName(Path.GetFileName(localPath));
@@ -895,8 +902,12 @@ public class PhotoRepository
         var candidates = context.Photos
             .Where(p => p.LocalPath != null)
             .OrderBy(p => p.Id)
-            .Select(p => new { p.Id, LocalPath = p.LocalPath!, p.RemoteStatus, p.RemoteUrl, p.UploadCropMode })
+            .Select(p => new { p.Id, LocalPath = p.LocalPath!, p.RemoteStatus, p.RemoteUrl, p.RemoteId, p.UploadCropMode })
             .ToList();
+        // Photos without a VRChat name, like camera photos: only those this app uploaded, so a stray file on VRCDN
+        // can't claim a photo that happens to have the same name.
+        var byPlainName = candidates.Where(c => c.RemoteStatus is RemoteStatus.Uploaded or RemoteStatus.Failed && TryParseLocalNameKey(c.LocalPath) is null)
+            .ToLookup(c => PlainNameKey(Path.GetFileName(c.LocalPath)) ?? "");
         var hasRemoteUrlById = candidates.ToDictionary(c => c.Id, c => !string.IsNullOrEmpty(c.RemoteUrl));
         var uploadCropModeMissingById = candidates.ToDictionary(c => c.Id, c => c.UploadCropMode is null);
         var byNormalizedKey = candidates
@@ -965,6 +976,13 @@ public class PhotoRepository
                         .Select(c => (long?)c.Id)
                         .FirstOrDefault();
                 }
+            }
+
+            if (matchId is null && PlainNameKey(obj.OriginalFileName) is { } plain)
+            {
+                matchId = byPlainName[plain].Concat(byPlainName[PlainNameKey(CroppedUploadSuffixPattern.Replace(obj.OriginalFileName, ".x")) ?? plain])
+                    .Where(c => !claimed.Contains(c.Id) && (c.RemoteId == obj.Id || string.IsNullOrEmpty(c.RemoteUrl)))
+                    .OrderByDescending(c => c.RemoteId == obj.Id).Select(c => (long?)c.Id).FirstOrDefault();
             }
 
             if (matchId is null)
